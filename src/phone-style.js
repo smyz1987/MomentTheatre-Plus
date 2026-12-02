@@ -6,7 +6,7 @@ html{color-scheme:light}
 body.phone-reader,.phone-chapter{background:transparent!important}
 .phone{--user-avatar:url("${USER_AVATAR}");--char-avatar:url("${CHAR_AVATAR}");--avatar-size:32px;--message-gap:8px}
 .message{flex-direction:row;align-items:flex-start;gap:var(--message-gap);margin:18px 0}.message.own{flex-direction:row-reverse;align-items:flex-start}
-.message-avatar{display:block;width:var(--avatar-size);height:var(--avatar-size);flex:0 0 var(--avatar-size);border-radius:50%;background:#8882 var(--char-avatar) center/cover no-repeat}.own .message-avatar{background-image:var(--user-avatar)}.message-avatar.avatar-ghost{visibility:hidden}
+.message-avatar{display:block;width:var(--avatar-size);height:var(--avatar-size);flex:0 0 var(--avatar-size);border-radius:50%;background:#8882 var(--char-avatar) center/cover no-repeat}.own .message-avatar{background-image:var(--user-avatar)}
 .quote-line{display:block;font:12px/1.6 var(--reader-font, system-ui),sans-serif;opacity:.72;margin:3px 2px;overflow-wrap:anywhere}
 .quote-wechat{border-left:3px solid currentColor;padding-left:6px}
 

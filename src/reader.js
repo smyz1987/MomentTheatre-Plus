@@ -185,7 +185,6 @@ function phoneHtml(messages, characterName, appearance, chapterNumber, layout = 
     // 否则不同人连续发言会被当成同一组，中间消息的头像被隐藏。
     const whoOf = msg => `${msg.sender}|${msg.sender === 'char' ? msg.speaker || '' : ''}`;
     const lastOfRun = !messages[index + 1] || messages[index + 1].group !== m.group || whoOf(messages[index + 1]) !== whoOf(m);
-    const firstOfRun = index === 0 || messages[index - 1].group !== m.group || whoOf(messages[index - 1]) !== whoOf(m);
     // Guardian 的已读回执带原始时间（时间加粗），QQ 只写"已读"且只出现在我方消息组末尾。
     const receipt = skin === 'guardian' && m.sender === 'user' && lastOfRun ? `<span class="read-receipt">${m.time ? `<b>${escapeHtml(m.time)}</b> ` : ''}已读</span>` : skin === 'qq' && m.sender === 'user' && lastOfRun ? `<span class="read-receipt">已读</span>` : '';
     const inlineTime = skin === 'guardian' && m.type === 'text' && m.time ? `<time class="bubble-time">${escapeHtml(m.time)}</time>` : '';
@@ -205,10 +204,8 @@ function phoneHtml(messages, characterName, appearance, chapterNumber, layout = 
     const prevSame = index > 0 && messages[index - 1].group === m.group && whoOf(messages[index - 1]) === whoOf(m);
     const cont = prevSame ? ' cont' : '';
     const tail = lastOfRun ? '' : ' tail';
-    // 合并消息的头像位置：QQ 与 Guardian 都是"一组只显示一个"，QQ 在组尾、Guardian 在组首，
-    // 其余行用透明占位保持对齐；微信对方每条都带头像、我方不显示头像。
-    const avatarGhost = skin === 'qq' ? !lastOfRun : skin === 'guardian' ? !firstOfRun : false;
-    const avatar = skin === 'wechat' && m.sender === 'user' ? '' : `<span class="message-avatar${nameAvatar ? ' name-avatar' : ''}${avatarGhost ? ' avatar-ghost' : ''}" role="img" aria-label="${escapeHtml(nameAvatar ? senderName + '的头像' : m.sender === 'user' ? '我方头像' : '对方头像')}"${nameAvatar ? ` style="background-image:none!important;background-color:hsl(${hue} 35% 85%)!important;color:#292a27!important;display:flex!important;align-items:center;justify-content:center;font:500 15px/1 system-ui"` : ''}>${nameAvatar ? escapeHtml(Array.from(senderName)[0] || '友') : ''}</span>`;
+    // 头像：每条消息都显示。
+    const avatar = `<span class="message-avatar${nameAvatar ? ' name-avatar' : ''}" role="img" aria-label="${escapeHtml(nameAvatar ? senderName + '的头像' : m.sender === 'user' ? '我方头像' : '对方头像')}"${nameAvatar ? ` style="background-image:none!important;background-color:hsl(${hue} 35% 85%)!important;color:#292a27!important;display:flex!important;align-items:center;justify-content:center;font:500 15px/1 system-ui"` : ''}>${nameAvatar ? escapeHtml(Array.from(senderName)[0] || '友') : ''}</span>`;
     const quoteBelow = quoteClassic || quoteWechat || quoteQq;
     return `${divider}<div class="message ${m.sender === 'user' ? 'own' : ''}${cont}${tail}" data-type="${m.type}">${avatar}<div class="message-content">${nameAvatar ? `<span class="message-sender">${escapeHtml(senderName)}</span>` : ''}<div class="${bubbleCls}">${inner}${inlineTime}</div>${belowTime}${quoteBelow}${receipt}</div></div>`;
   }).join('')}</div>${footer}<div class="phone-home" aria-hidden="true"></div></div></div>`;
