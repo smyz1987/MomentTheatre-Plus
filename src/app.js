@@ -294,7 +294,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     primeTavernDecor(() => { if (ready && !task && !editing) render(); });
   }
   function toggleTheme() { if (!ready) return; state.settings.theme = state.settings.theme === 'night' ? 'day' : 'night'; root.dataset.theme = launcher.dataset.theme = state.settings.theme; themeButton.replaceChildren(windowIcon(state.settings.theme)); scheduleSave(); }
-  function changeTab(value) { if (editing) { notify('请先保存或取消章节编辑。'); return; } for (const menu of [...openDropdowns]) if (!setDropdownOpen(menu, false)) return; tab = value; render(true); content.scrollTop = 0; }
+  function changeTab(value) { if (editing) { notify('请先保存或取消章节编辑。'); return; } for (const menu of [...openDropdowns]) { if (menu.sourceSaving) { notify('有修改正在保存，稍候即可切换。'); return; } if (!setDropdownOpen(menu, false)) return; } tab = value; render(true); content.scrollTop = 0; }
   // 新手引导：第一次打开自动弹一次，之后点右上角「?」随时重看。
   let tour = null;
   function startTourGuide(auto = false) {
