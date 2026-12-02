@@ -8,7 +8,7 @@ import { scopeCss } from './scope-css.js';
 import { renderRegexProse } from './preset-regex.js';
 import { emptyProseIssue, originalProse } from './prose-diagnostics.js';
 import { effectiveFont, tavernFontLinks, tavernFontFaces, tavernFontFamily } from './tavern-look.js';
-import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, MIXED_CAPS } from './mixed-format.js';
+import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, normalizeLeakedHtml, customCardResidue, MIXED_CAPS } from './mixed-format.js';
 
 // 阅读区里 CSS 的 background-image 拿不到酒馆美化的装饰图（沙箱文档会忽略这类外部/内联图），
 // 所以把主题里的线圈单独取出来，用真正的 <img> 放进章节，跟着主题变量定位。
@@ -275,7 +275,9 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
     let content;
     // 正文／小手机章节里也可能出现世界书带来的卡片：世界书常用自己的包裹标签（<orange> 等），
     // 先把这类“标签内是真的 HTML”的片段归一成卡片，再判断要不要走卡片渲染；没卡片时仍是纯正文。
-    const bodySource = mode === 'html' ? chapter.content : normalizeCustomCards(chapter.content);
+    const bodySource = mode === 'html' ? chapter.content : normalizeLeakedHtml(normalizeCustomCards(chapter.content));
+    // 归一化后仍残留且内含真 HTML 的自定义标签 = 没见过的写法，进报错记录供定位，不再静默爆码。
+    if (mode !== 'html') { const residue = customCardResidue(bodySource); if (residue) onWarnings?.([`中插卡片标签未被识别（已按原样显示）：${residue}`]); }
     if (mode === 'mixed' || (mode !== 'html' && hasMixedBlocks(bodySource))) {
       const segments = readableMixedSegments(bodySource);
       const chapterCards = segments.filter(segment => segment.kind === 'html').length;

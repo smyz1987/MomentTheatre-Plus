@@ -135,5 +135,27 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[角色书] 新角色并入卡联且不丢全局手动', s.books.includes('全局手动') && s.books.includes('新书'));
 }
 
+// ---------- F. 中插卡片识别的宽容度 ----------
+{
+  const { normalizeCustomCards, normalizeLeakedHtml, hasMixedBlocks, parseMixed, customCardResidue } = await import(src('mixed-format.js'));
+  const card = '<div style="width:310px">卡片</div>';
+  check('[中插] 普通成对识别（基线）', normalizeCustomCards(`前\n\n<orange>${card}</orange>\n\n后`).includes('瞬息-html'));
+  check('[中插] 带属性的 orange 也能成卡（修复目标）', normalizeCustomCards(`前\n\n<orange width="310">${card}</orange>\n\n后`).includes('瞬息-html'));
+  check('[中插] 大小写变体也能成卡（修复目标）', normalizeCustomCards(`前\n\n<Orange>${card}</Orange>\n\n后`).includes('瞬息-html'));
+  check('[中插] 断流未闭合的尾部成卡而非爆码（修复目标）', normalizeCustomCards(`前\n\n<orange>${card}`).includes('瞬息-html'));
+  check('[中插] 全角尖括号也整形为卡', normalizeCustomCards(`前\n\n＜orange＞${card}＜/orange＞\n\n后`).includes('瞬息-html'));
+  check('[中插] 标签内零宽字符不拦识别', normalizeCustomCards(`前\n\n<o\u200brange>${card}</orange>\n\n后`).includes('瞬息-html'));
+  const orphan = normalizeCustomCards(`<orange>纯文字提醒</orange>\n\n后面正文里有个<br>换行。`);
+  check('[中插] 无 HTML 的橙标签仍按文字放过', !orphan.includes('瞬息-html'));
+  check('[中插] 未闭合尾部经 hasMixedBlocks 判定为卡片段', hasMixedBlocks(normalizeCustomCards(`前\n\n<orange>${card}`)));
+  const leak = normalizeLeakedHtml(`她坐下。\n\n<style>.a{content:"x"}</style>\n\n<div class="a">卡片正文</div>\n\n然后走了。`);
+  check('[中插] 忘包裹的裸样式+块级段落收编为一张卡', leak.includes('<瞬息-html>') && parseMixed(leak).filter(s => s.kind === 'html').length === 1);
+  check('[中插] 整段实体转义后仍能成卡', normalizeCustomCards('前\n\n&lt;orange&gt;<div class="a">卡片</div>&lt;/orange&gt;\n\n后').includes('瞬息-html'));
+  check('[中插] 未知怪写法会留痕给报错记录', customCardResidue('<orange\u0000 attr="a>b"><div>x</div></orange\u0000>').length > 0);
+  check('[中插] 行内标签的叙述句不受影响', !normalizeLeakedHtml('她说<b>你好</b>然后离开。\n\n下一段。').includes('瞬息-html'));
+  check('[中插] 小手机壳内不做裸卡收编', !normalizeLeakedHtml('<小手机>\n[他|12:00|你好]\n</小手机>').includes('瞬息-html'));
+  check('[中插] 中文开头的段落绝不成卡', !normalizeLeakedHtml('“你好。”<div>黏在正文后的标签</div>').includes('瞬息-html'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

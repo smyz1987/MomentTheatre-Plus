@@ -17,21 +17,73 @@ export const MIXED_HTML_PLACEHOLDER = '（此处是一张已渲染的网页卡�
 // 目前确认会产出 HTML 板块的只有「中插随机html」那本世界书，它统一用 <orange> 包裹。
 // 这里只认这一个自定义标签，避免把别的世界书里的 <ch1>、<bqb>、<status> 之类文字容器误当卡片。
 const CUSTOM_CARD_TAGS = new Set(['orange']);
+const CUSTOM_TAG_SRC = [...CUSTOM_CARD_TAGS].map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 const HTML_TAG_RE = /<(div|span|table|style|section|p|ul|ol|img|br|a|h1|h2|h3|strong|em|center|svg)\b/i;
 export function normalizeCustomCards(content, passes = 2) {
   let text = String(content ?? '');
+  // 模型有时整段转义（&lt;orange&gt;），肉眼和粘贴都看不出，成对匹配却全盘落空 → 正文爆码。
+  // 只在存在转义形态、且没有未转义开标签竞争时，就地把转义块解回来。
+  if (!new RegExp(`<\\s*(?:${CUSTOM_TAG_SRC})\\b`, 'i').test(text) && new RegExp(`&lt;\\s*(?:${CUSTOM_TAG_SRC})\\b`, 'i').test(text)) {
+    text = text.replace(new RegExp(`&lt;\\s*(?:${CUSTOM_TAG_SRC})\\b[\\s\\S]*?&lt;\\s*\\/\\s*(?:${CUSTOM_TAG_SRC})\\s*&gt;`, 'gi'),
+      m => m.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/gi, "'"));
+  }
+  // 全角尖括号与零宽字符肉眼看不出，却会让成对匹配整段失败、原文爆码，先整形再匹配。
+  text = text.replace(/＜\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\s*([^＜＞]*)?＞/gi, (whole, slash, tag, rest) =>
+    CUSTOM_CARD_TAGS.has(tag.toLowerCase()) ? `<${slash}${tag}${rest ?? ''}>` : whole);
+  text = text.replace(/<[a-zA-Z\/][^>\n]*[\u200b\u200c\u200d\ufeff][^>\n]*>/g, m => m.replace(/[\u200b\u200c\u200d\ufeff]/g, ''));
   for (let i = 0; i < passes; i++) {
     let changed = false;
-    text = text.replace(/<([a-zA-Z][a-zA-Z0-9_-]{1,24})>([\s\S]*?)<\/\1>/g, (whole, tag, inner) => {
+    // 模型会在开标签上写 width 之类的属性，也可能打出 <Orange>；都必须照样成卡。
+    text = text.replace(/<\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})(?:\s[^<>]*)?>\s*([\s\S]*?)\s*<\s*\/\s*\1\s*>/gi, (whole, tag, inner) => {
       const name = tag.toLowerCase();
       if (!CUSTOM_CARD_TAGS.has(name)) return whole;
       if (!HTML_TAG_RE.test(inner)) return whole;
       changed = true;
       return `<瞬息-html>${inner}</瞬息-html>`;
     });
+    // 断流停在卡片中途：后面没有闭合也没有别的开卡时，按“卡片直到结尾”收掉，不再爆码。
+    text = text.replace(new RegExp(`<\\s*(${CUSTOM_TAG_SRC})(?:\\s[^<>]*)?>`, 'gi'), (whole, tag, offset, str) => {
+      const rest = str.slice(offset + whole.length);
+      if (!HTML_TAG_RE.test(rest)) return whole;
+      if (new RegExp(`<\\s*(?:${CUSTOM_TAG_SRC})\\b|<\\s*\\/\\s*${tag}\\b`, 'i').test(rest)) return whole;
+      changed = true;
+      return '<瞬息-html>';
+    });
     if (!changed) break;
   }
   return text;
+}
+// 世界书要求模型“HTML 模块”，模型偶尔忘记包裹标签直接写裸卡片；
+// 正文里以块级标签整段开头、又以块级标签收尾的段落按卡片收编，纯叙述句（含中文开头）不受影响。
+const LEAK_START_RE = /^<(style|div|section|table|svg|ul|ol|p|img|center|h[1-3])\b/i;
+const LEAK_BLOCK_CLOSE = /<\/(?:style|div|section|table|svg|ul|ol|p|center|h[1-3])\s*>/i;
+export function normalizeLeakedHtml(content) {
+  const src = String(content ?? '');
+  const zones = [];
+  const zoneRe = /<\s*(?:小手机|瞬息-html)\s*>[\s\S]*?(?:<\s*\/\s*(?:小手机|瞬息-html)\s*>|$)/gi;
+  let match;
+  while ((match = zoneRe.exec(src))) zones.push([match.index, match.index + match[0].length]);
+  const wrap = gap => {
+    const parts = gap.split(/\n[ \t]*\n/);
+    const out = [];
+    let run = [];
+    const flush = () => { if (run.length) { out.push(`<瞬息-html>\n${run.join('\n\n')}\n</瞬息-html>`); run = []; } };
+    for (const para of parts) {
+      const trimmed = para.trim();
+      if (trimmed && LEAK_START_RE.test(trimmed) && LEAK_BLOCK_CLOSE.test(trimmed)) run.push(para);
+      else { flush(); out.push(para); }
+    }
+    flush();
+    return out.join('\n\n');
+  };
+  let cursor = 0;
+  const pieces = [];
+  for (const [start, end] of zones) {
+    pieces.push(wrap(src.slice(cursor, start)), src.slice(start, end));
+    cursor = end;
+  }
+  pieces.push(wrap(src.slice(cursor)));
+  return pieces.join('');
 }
 // 保护上限：一节里最多渲染这么多张卡片，避免长番外把阅读区拖慢。
 // blocks 是单节上限；bookBlocks 是整篇一起渲染时的总量上限，防止几十节各自满额堆出上百个 iframe。
@@ -147,6 +199,14 @@ export function readableMixedSegments(content) {
     blocks++, htmlChars += text.length;
     return [{ ...segment, text }];
   });
+}
+
+// 兜底自检：归一化之后仍残留、且后面跟着真 HTML 的自定义开标签 = 没见过的模型写法。
+// 渲染层据此往报错记录里贴上下文，用户一句截图就能定位漏法，不用再猜。
+export function customCardResidue(content) {
+  const probe = String(content ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const m = probe.match(new RegExp(`<\\s*(?:${CUSTOM_TAG_SRC})\\b[^>]*>([\\s\\S]*?)(?:<\\s*\\/\\s*(?:${CUSTOM_TAG_SRC})\\s*>|$)`, 'i'));
+  return m && HTML_TAG_RE.test(m[1]) ? m[0].slice(0, 160) : '';
 }
 
 // 默认按静态装饰处理：剥离脚本、内嵌框架、表单与事件属性，卡片本身仍跑在单独的沙箱 iframe 里。
