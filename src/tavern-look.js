@@ -95,6 +95,55 @@ export function effectiveFont(themeFont, follow = true) {
   return themeFont || FALLBACK_FONT;
 }
 
+// 阅读区是独立 srcdoc 沙箱，主文档里的 @font-face 定义不会跟进去：iframe 只拿到字体名，
+// 找不到字体文件就回退系统字体，看起来就是「没跟随酒馆」。这里把主文档内联样式和同源
+// 样式表里定义这些字体族的 @font-face 摘出来直接烘进阅读文档，相对路径先转成站点绝对地址。
+// 跨域 CDN 样式表读不到规则，由 tavernFontLinks 的直链兜底。
+const SMALL_DATA_FONT = 16000;
+function collectFontFaces(source, base, wanted, sink) {
+  for (const match of String(source).matchAll(/@font-face\s*\{[^}]*\}/gi)) {
+    const block = match[0];
+    const family = /font-family\s*:\s*([^;}]+)/i.exec(block)?.[1] || '';
+    const names = family.split(',').map(part => part.trim().replace(/^['"]|['"]$/g, '').toLowerCase()).filter(Boolean);
+    if (!names.some(name => wanted.has(name))) continue;
+    let broken = false;
+    const fixed = block.replace(/url\(\s*(?:'([^']+)'|"([^"]+)"|([^'")\s]+))\s*\)/gi, (all, a, b, c) => {
+      const raw = (a || b || c || '').trim();
+      if (/^https?:\/\//i.test(raw)) return `url("${raw}")`;
+      if (/^data:/i.test(raw)) return raw.length > SMALL_DATA_FONT ? (broken = true, all) : `url("${raw}")`;
+      try { return `url("${new URL(raw, base).href}")`; } catch { broken = true; return all; }
+    });
+    if (!broken) sink.add(fixed);
+  }
+}
+
+export function tavernFontFaces(families, limit = 64000) {
+  if (!safe()) return '';
+  const wanted = new Set(String(families || '').split(',')
+    .map(part => part.trim().replace(/^['"]|['"]$/g, '').toLowerCase())
+    .filter(part => part && !GENERIC_FAMILIES.has(part)));
+  if (!wanted.size) return '';
+  const sink = new Set();
+  try {
+    for (const node of document.querySelectorAll('style')) {
+      const text = node.textContent || '';
+      if (text.indexOf('@font-face') >= 0) collectFontFaces(text, document.baseURI, wanted, sink);
+    }
+    for (const sheet of Array.from(document.styleSheets)) {
+      if (!sheet.href || /^about:/i.test(sheet.href)) continue;
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      if (!rules) continue;
+      let text = '';
+      try { for (const rule of Array.from(rules)) if (rule.type === 5) text += `${rule.cssText}\n`; } catch { continue; }
+      if (text) collectFontFaces(text, sheet.href, wanted, sink);
+    }
+  } catch { return ''; }
+  let out = '', total = 0;
+  for (const block of sink) { if (total + block.length > limit) break; out += `${block}\n`; total += block.length; }
+  return out;
+}
+
 // 阅读区在独立沙箱 iframe 里，酒馆用 @import 载入的网络字体不会跟进去，这里把字体的
 // 样式表链接带进阅读区，让番外和预览真正用上酒馆同一套字体。
 const FONT_HOST = /fontsapi\.zeoseven\.com|fonts\.googleapis\.com|fonts\.gstatic\.com|fonts\.cdnfonts\.com|chinese-fonts-cdn|fonts\.fontsource\.org/i;
@@ -194,7 +243,17 @@ let liveDecor = { key: '', css: '', ready: false, busy: false };
 export function tavernDecorCss() { return liveDecor.ready ? liveDecor.css : ''; }
 export function primeTavernDecor(onReady) {
   if (liveDecor.busy) return;
-  const text = document.getElementById('custom-style')?.textContent || '';
+  const parts = [];
+  const custom = document.getElementById('custom-style')?.textContent || '';
+  if (custom.trim().length >= 200) parts.push(custom);
+  // 美化主题管理器／60du 这类主题不写在 #custom-style，而是自己注入 <style> 块；
+  // 凡是提到聊天区规则（#chat/.mes）的内联样式一起收，否则「跟随酒馆」只剩配色没有装饰。
+  for (const node of document.querySelectorAll('style')) {
+    if (node.id === 'custom-style') continue;
+    const text = node.textContent || '';
+    if (/#chat\b|\.mes(?![a-z])/.test(text)) parts.push(text);
+  }
+  const text = parts.join('\n');
   if (text.trim().length < 200) return;
   const key = `${text.length}:${text.slice(0, 120)}`;
   if (liveDecor.key === key) { if (liveDecor.ready) onReady?.(); return; }
@@ -379,7 +438,8 @@ function prefilterTavernCss(text) {
     }
     if (open < 0) break;
     const rule = source.slice(i, j + 1);
-    if (hit.test(rule.slice(0, open)) || /^@media/i.test(rule.trim()) && hit.test(rule)) out.push(rule);
+    // @font-face 没有聊天选择器，但它是美化字体的来源，必须活过滤。
+    if (hit.test(rule.slice(0, open)) || /^@font-face/i.test(rule.trim()) || /^@media/i.test(rule.trim()) && hit.test(rule)) out.push(rule);
     i = j + 1;
   }
   return out.join('\n');
@@ -490,6 +550,15 @@ export function convertTavernCss(css, limit = 28000) {
   });
   let result = '';
   try { result = generate(ast); } catch { return { css: '', warnings: ['原美化 CSS 转换失败，已只套用配色与字体。'], kept: 0 }; }
+  // 美化里的相对资源（/themes/x.woff2、./img.png）在沙箱阅读区会指向无效地址，
+  // 且通不过主题校验会被整条丢弃——先按酒馆站点根转成绝对直链。
+  if (typeof document !== 'undefined') {
+    result = result.replace(/url\(\s*(?:'([^']+)'|"([^"]+)"|([^'")\s]+))\s*\)/gi, (all, a, b, c) => {
+      const raw = (a || b || c || '').trim();
+      if (/^(?:https?:|data:|#)/i.test(raw)) return all;
+      try { return `url("${new URL(raw, document.baseURI).href}")`; } catch { return all; }
+    });
+  }
   // 逐条校验太贵：整套主题库有几百个，每个主题几百条规则，会在打开美化页时明显卡顿。
   // 改成先整份过校验，过不了才在 dropInvalidRules 里逐条拆，正常主题几乎零额外开销。
   // 阅读区的 HTML 校验不允许尖括号，组合符已在选择器里换成后代选择器。
