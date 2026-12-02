@@ -106,5 +106,34 @@ for (const f of ['晨计(1).json', '晨计-原版修复.json', '晨计-爱丽丝
   check(`[晨计] ${f} 无裸 <`, !native.includes('<'));
 }
 
+// ---------- E. 角色世界书档案合并 ----------
+const { syncCharacterBooks } = await import(src('character-sources.js'));
+{
+  // 无角色窗口保存的手动勾选，角色识别后不得被旧档案顶掉
+  const s = { bookCharacter: '', books: ['沙箱书', '手动书'], characterBooks: { 谢嬴: { selected: ['沙箱书', '卡联书'], linked: ['卡联书'] } } };
+  syncCharacterBooks(s, { key: '谢嬴', books: ['卡联书'] });
+  check('[角色书] 无主手动勾选在角色识别后保留', s.books.includes('手动书') && s.books.includes('沙箱书'));
+  check('[角色书] 角色 linked 书继续在册', s.books.includes('卡联书'));
+  check('[角色书] 合并结果写回档案', s.characterBooks['谢嬴'].selected.includes('手动书'));
+}
+{
+  // 别的角色自动带进来的 linked 书，切角色时仍应清出去
+  const s = { bookCharacter: 'A', books: ['A的手动', '共用卡联'], characterBooks: { A: { selected: ['A的手动', '共用卡联'], linked: ['共用卡联'] }, B: { selected: ['B的手动'], linked: [] } } };
+  syncCharacterBooks(s, { key: 'B', books: [] });
+  check('[角色书] 前角色 linked 书不混入新角色', s.books.join(',') === 'B的手动');
+}
+{
+  // 卡片解绑后原 linked 书仍要移除
+  const s = { bookCharacter: '', books: [], characterBooks: { C: { selected: ['C的'], linked: ['已解绑'] } } };
+  syncCharacterBooks(s, { key: 'C', books: [] });
+  check('[角色书] 解绑书照常移除', !s.books.includes('已解绑') && s.books.includes('C的'));
+}
+{
+  // 无档案的新角色：卡联书并入，原全局书保留
+  const s = { bookCharacter: '', books: ['全局手动'], characterBooks: {} };
+  syncCharacterBooks(s, { key: 'N', books: ['新书'] });
+  check('[角色书] 新角色并入卡联且不丢全局手动', s.books.includes('全局手动') && s.books.includes('新书'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
