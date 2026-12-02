@@ -158,8 +158,14 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   const removeLauncherStyle = installLauncherStyle(document);
   shadow.append(el('slot', { name: 'launcher' }), dialog); root.append(launcher); document.body.append(root);
   const openDropdowns = new Set();
-  function setDropdownOpen(menu, open) {
+  function setDropdownOpen(menu, open, force = false) {
     if (!open && menu.sourceSaving) return;
+    // 草稿制面板（世界书/预设/正则）未保存就关闭时先挽留一次，避免勾选静默丢失。
+    // force：程序性拆场（切页重渲染、Tab 移焦、弹层销毁），挽留无处安放，维持原静默行为。
+    if (!open && !force && menu.dataset.open === 'true' && menu.guardUnsaved?.()) {
+      const title = menu.querySelector('.dropdown-trigger')?.getAttribute('aria-label') || '这一项';
+      if (!globalThis.confirm(`「${title}」里还有没保存的修改，关闭后这次改动会丢失。仍要放弃吗？`)) return;
+    }
     menu.dataset.open = String(open);
     menu.querySelector('.dropdown-trigger').setAttribute('aria-expanded', String(open));
     menu.querySelector('.dropdown-panel').hidden = !open;
@@ -189,7 +195,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     trigger.append(caption, chevron());
     menu = el('div', { class: `source-dropdown ${className}`, 'data-open': 'false', onKeydown: e => {
       if (e.key === 'Escape' && menu.dataset.open === 'true') { e.preventDefault(); e.stopPropagation(); setDropdownOpen(menu, false); trigger.focus(); }
-      if (e.key === 'Tab') setTimeout(() => { if (!menu.contains(shadow.activeElement)) setDropdownOpen(menu, false); }, 0);
+      if (e.key === 'Tab') setTimeout(() => { if (!menu.contains(shadow.activeElement)) setDropdownOpen(menu, false, true); }, 0);
     } }, trigger, panel);
     return { menu, caption, panel };
   }
@@ -311,7 +317,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     else { const tavernFont = tavernFontFamily(); root.style.setProperty('--shunxi-tavern-font', tavernFont); root.style.setProperty('--shunxi-head-font', tavernFont); }
     fullscreen.exit(false);
     filterObserver.disconnect(); filterLayouts.clear();
-    for (const menu of [...openDropdowns]) setDropdownOpen(menu, false);
+    for (const menu of [...openDropdowns]) setDropdownOpen(menu, false, true);
     renderNav();
     const story = current();
     const signature = tab === 'generate' ? JSON.stringify([storyId, story?.updatedAt, story?.title, story?.chapters.length, chapterIndex, editing, Boolean(task), generationError, state.draft.mode]) : tab === 'themes' ? JSON.stringify([state.settings.proseTheme, state.settings.phoneTheme, state.themes, state.settings.phoneAppearance, catalog.currentCharacter]) : '';
@@ -626,7 +632,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   function popup(title, body, footer = [], className = '') {
     const pop = el('dialog', { class: `popup ${className}`, 'aria-label': title });
     pop.append(el('div', { class: 'popup-heading' }, el('h2', {}, title), button('×', () => pop.close(), { class: 'icon-button', 'aria-label': '关闭' })), body, el('div', { class: 'actions' }, footer));
-    shadow.append(pop); pop.addEventListener('close', () => { for (const menu of [...openDropdowns]) if (pop.contains(menu)) setDropdownOpen(menu, false); pop.remove(); }, { once: true }); pop.showModal(); applyReadOnly(); return pop;
+    shadow.append(pop); pop.addEventListener('close', () => { for (const menu of [...openDropdowns]) if (pop.contains(menu)) setDropdownOpen(menu, false, true); pop.remove(); }, { once: true }); pop.showModal(); applyReadOnly(); return pop;
   }
   function ask(title, initial, submit) {
     const input = el('input', { value: initial, maxlength: 120 });
@@ -1522,6 +1528,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     if (!store.health.writable) applyReadOnly();
   }
   function sourceMenuControls(menu, panel, body, changed, patch, done = () => setDropdownOpen(menu, false)) {
+    menu.guardUnsaved = changed;
     const heading = el('div', { class: 'source-menu-heading' }, el('span', {}, '修改后请保存'),
       button('×', () => setDropdownOpen(menu, false), { class: 'icon-button', 'aria-label': '关闭' }));
     panel.replaceChildren(heading, body);
