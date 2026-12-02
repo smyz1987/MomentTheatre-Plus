@@ -45,6 +45,9 @@ for (const layout of ['guardian', 'qq', 'wechat', 'classic']) {
   const off = renderReader(storyOf('prose', '正文。'), theme, 0, null, null, { bookCap: false, followFont: false });
   check('[字体] 跟随时正文注入强制 var(--reader-font)', on.includes('font-family:var(--reader-font)!important'));
   check('[字体] 关闭跟随时不强制', !off.includes('font-family:var(--reader-font)!important'));
+  const mixedForce = renderReader(storyOf('mixed', `正文。\n<小手机>\n[char|23:48|a]\n</小手机>`), theme, 0, null, null, { bookCap: false, followFont: true, phoneTheme: { layout: 'guardian' } });
+  const forceRule = (mixedForce.match(/\.chapter\.chapter\.chapter [^{]*\{font-family:var\(--reader-font\)!important\}/) || [''])[0];
+  check('[字体] 混合章节强制规则不穿透手机壳', forceRule.includes(':not(.phone'));
 }
 
 // ---------- B. mock 父文档：字体烘焙 + 结构级皮肤 ----------
@@ -53,6 +56,7 @@ const chatStyle = [
   '#chat{background:#fff}',
   '#chat>.mes{border:1px solid var(--ml-card)}',
   '#chat>.mes::before{background-image:var(--icon)}',
+  "#chat>.mes::after{content:'<';}",
   "#chat>.mes_text{font-family:'晨计体'}",
   "@font-face{font-family:'晨计体';src:url('/themes/c.woff2')}",
 ].join('\n');
@@ -82,6 +86,7 @@ check('[结构级] @font-face 保留', theme.native.includes('c.woff2'));
 check('[结构级] 有 native 时不叠转换装饰', !theme.css.includes('.chapter'));
 check('[结构级] 允许 > 组合符', theme.native.includes('>.mes'));
 check('[结构级] 不含裸 <（可进冻结快照）', !theme.native.includes('<'));
+check('[结构级] 字符串里的 < 已六位转义', theme.native.includes('\\00003c'));
 
 // ---------- C. 快照门禁 ----------
 const { validateTheme } = await import(src('themes.js'));

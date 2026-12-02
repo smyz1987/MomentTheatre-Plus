@@ -955,7 +955,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     if (!targets.length) return notify('选中的条目里没有可刷新的章节。');
     let pop;
     const runBulk = onlyFollowing => action(async () => {
-      for (const b of pop.querySelectorAll('button')) b.disabled = true;
+      for (const b of pop.querySelectorAll('.actions button')) b.disabled = true;
       let chapters = 0;
       for (const story of targets) chapters += applyReadingTheme(story, { onlyFollowing });
       if (!chapters) { pop.close(); render(); return notify('这些章节都单独设置过主题；选「全部章节刷新」可强制覆盖。', true); }
@@ -973,7 +973,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const last = story.chapters.at(-1);
     const names = { character: story.snapshot?.character?.name, persona: story.snapshot?.persona?.name };
     let pop;
-    const lock = () => { for (const b of pop.querySelectorAll('button')) b.disabled = true; };
+    const lock = () => { for (const b of pop.querySelectorAll('.actions button')) b.disabled = true; };
     const mark = button('标记完成并续写', () => action(async () => {
       lock();
       const mode = last.mode || story.mode;

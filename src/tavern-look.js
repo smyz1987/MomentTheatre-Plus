@@ -560,6 +560,9 @@ export function scopeTavernCss(css, limit = 26000) {
   // 原生 utf8 的尖括号统一百分号编码，浏览器照样能解码。
   out = absolutizeCssUrls(varBlock + out).replace(/url\((["'])([\s\S]*?)\1\)/gi, (all, q, inner) =>
     `url("${inner.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/"/g, '%22')}")`);
+  // content:'<' 这类字符串里的裸 < 同样会让快照门禁把整套结构级规则扔掉——
+  // 改写成 CSS 六位转义（\00003c），显示效果不变，字符串不跨行所以逐串处理。
+  out = out.replace(/(["'])((?:[^"'\\\n]|\\.)*)\1/g, (all, q, inner) => (inner.includes('<') ? `${q}${inner.replace(/</g, '\\00003c')}${q}` : all));
   if (out.length > limit) {
     // 变量块必须保住（丢了装饰全断链），截断只切后面的规则文本。
     const room = Math.max(0, limit - varBlock.length);
