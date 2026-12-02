@@ -32,26 +32,41 @@ export function normalizeCustomCards(content, passes = 2) {
     CUSTOM_CARD_TAGS.has(tag.toLowerCase()) ? `<${slash}${tag}${rest ?? ''}>` : whole);
   text = text.replace(/<[a-zA-Z\/][^>\n]*[\u200b\u200c\u200d\ufeff][^>\n]*>/g, m => m.replace(/[\u200b\u200c\u200d\ufeff]/g, ''));
   for (let i = 0; i < passes; i++) {
-    let changed = false;
-    // 模型会在开标签上写 width 之类的属性，也可能打出 <Orange>；都必须照样成卡。
-    text = text.replace(/<\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})(?:\s[^<>]*)?>\s*([\s\S]*?)\s*<\s*\/\s*\1\s*>/gi, (whole, tag, inner) => {
-      const name = tag.toLowerCase();
-      if (!CUSTOM_CARD_TAGS.has(name)) return whole;
-      if (!HTML_TAG_RE.test(inner)) return whole;
-      changed = true;
-      return `<瞬息-html>${inner}</瞬息-html>`;
-    });
-    // 断流停在卡片中途：后面没有闭合也没有别的开卡时，按“卡片直到结尾”收掉，不再爆码。
-    text = text.replace(new RegExp(`<\\s*(${CUSTOM_TAG_SRC})(?:\\s[^<>]*)?>`, 'gi'), (whole, tag, offset, str) => {
-      const rest = str.slice(offset + whole.length);
-      if (!HTML_TAG_RE.test(rest)) return whole;
-      if (new RegExp(`<\\s*(?:${CUSTOM_TAG_SRC})\\b|<\\s*\\/\\s*${tag}\\b`, 'i').test(rest)) return whole;
-      changed = true;
-      return '<瞬息-html>';
-    });
-    if (!changed) break;
+    const next = pairCustomBlocks(text);
+    if (next === text) break;
+    text = next;
   }
   return text;
+}
+// 按“深度计数”配对：开标签叠加、闭标签回退，深度回到零才算这张卡结束。
+// 世界书指令自带 <orange>…</orange> 示例，模型常原样复读进卡片；
+// 若按“第一个闭标签”配对会腰斩，若按“最后一个”会误吞后卡，深度计数两头都对。
+function pairCustomBlocks(text) {
+  const tokenRe = new RegExp(`<\\s*(\\/?)(?:${CUSTOM_TAG_SRC})(?:\\s[^<>]*)?>`, 'gi');
+  let out = '', cursor = 0, depth = 0, cardStart = -1, innerFrom = 0, changed = false;
+  let m;
+  while ((m = tokenRe.exec(text))) {
+    if (m[1] !== '/') {
+      if (depth === 0) { cardStart = m.index; innerFrom = m.index + m[0].length; }
+      depth++;
+      continue;
+    }
+    if (depth === 0) { out += text.slice(cursor, m.index); cursor = m.index + m[0].length; continue; }
+    depth--;
+    if (depth > 0) continue;
+    const inner = text.slice(innerFrom, m.index);
+    if (!HTML_TAG_RE.test(inner)) continue; // 文字容器式的 <orange>提醒</orange> 仍按正文
+    out += text.slice(cursor, cardStart) + `<瞬息-html>${inner}</瞬息-html>`;
+    cursor = m.index + m[0].length;
+    changed = true;
+  }
+  // 断流停在最后一张卡中途：没有闭标签也按“卡片直到结尾”收掉，不再爆码。
+  if (depth > 0 && HTML_TAG_RE.test(text.slice(innerFrom))) {
+    out += text.slice(cursor, cardStart) + '<瞬息-html>';
+    cursor = innerFrom;
+    changed = true;
+  }
+  return changed ? out + text.slice(cursor) : text;
 }
 // 世界书要求模型“HTML 模块”，模型偶尔忘记包裹标签直接写裸卡片；
 // 正文里以块级标签整段开头、又以块级标签收尾的段落按卡片收编，纯叙述句（含中文开头）不受影响。
