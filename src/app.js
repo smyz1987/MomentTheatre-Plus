@@ -159,17 +159,18 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   shadow.append(el('slot', { name: 'launcher' }), dialog); root.append(launcher); document.body.append(root);
   const openDropdowns = new Set();
   function setDropdownOpen(menu, open, force = false) {
-    if (!open && menu.sourceSaving) return;
+    if (!open && menu.sourceSaving) return false;
     // 草稿制面板（世界书/预设/正则）未保存就关闭时先挽留一次，避免勾选静默丢失。
     // force：程序性拆场（切页重渲染、Tab 移焦、弹层销毁），挽留无处安放，维持原静默行为。
     if (!open && !force && menu.dataset.open === 'true' && menu.guardUnsaved?.()) {
       const title = menu.querySelector('.dropdown-trigger')?.getAttribute('aria-label') || '这一项';
-      if (!globalThis.confirm(`「${title}」里还有没保存的修改，关闭后这次改动会丢失。仍要放弃吗？`)) return;
+      if (!globalThis.confirm(`「${title}」里还有没保存的修改，关闭后这次改动会丢失。仍要放弃吗？`)) return false;
     }
     menu.dataset.open = String(open);
     menu.querySelector('.dropdown-trigger').setAttribute('aria-expanded', String(open));
     menu.querySelector('.dropdown-panel').hidden = !open;
     if (open) openDropdowns.add(menu); else { openDropdowns.delete(menu); menu.onSourceClose?.(); }
+    return true;
   }
   // Close on an actual outside interaction, never during a label's focus transfer.
   // Hiding a native details/label while its click is being forwarded can hang Chromium.
@@ -189,7 +190,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     let menu;
     const trigger = button('', () => {
       const next = menu.dataset.open !== 'true';
-      for (const other of [...openDropdowns]) if (other !== menu) setDropdownOpen(other, false);
+      for (const other of [...openDropdowns]) if (other !== menu && !setDropdownOpen(other, false)) return;
       setDropdownOpen(menu, next);
     }, { class: 'dropdown-trigger', 'aria-label': title, 'aria-expanded': false });
     trigger.append(caption, chevron());
@@ -293,7 +294,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     primeTavernDecor(() => { if (ready && !task && !editing) render(); });
   }
   function toggleTheme() { if (!ready) return; state.settings.theme = state.settings.theme === 'night' ? 'day' : 'night'; root.dataset.theme = launcher.dataset.theme = state.settings.theme; themeButton.replaceChildren(windowIcon(state.settings.theme)); scheduleSave(); }
-  function changeTab(value) { if (editing) { notify('请先保存或取消章节编辑。'); return; } tab = value; render(true); content.scrollTop = 0; }
+  function changeTab(value) { if (editing) { notify('请先保存或取消章节编辑。'); return; } for (const menu of [...openDropdowns]) if (!setDropdownOpen(menu, false)) return; tab = value; render(true); content.scrollTop = 0; }
   // 新手引导：第一次打开自动弹一次，之后点右上角「?」随时重看。
   let tour = null;
   function startTourGuide(auto = false) {
@@ -317,7 +318,10 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     else { const tavernFont = tavernFontFamily(); root.style.setProperty('--shunxi-tavern-font', tavernFont); root.style.setProperty('--shunxi-head-font', tavernFont); }
     fullscreen.exit(false);
     filterObserver.disconnect(); filterLayouts.clear();
+    // 界面重建会连带关掉面板；有未保存草稿时至少说明一句，不再静默吞掉。
+    const lostDraft = [...openDropdowns].some(menu => menu.dataset.open === 'true' && menu.guardUnsaved?.());
     for (const menu of [...openDropdowns]) setDropdownOpen(menu, false, true);
+    if (lostDraft && ready) notify('刚才有面板存在未保存的修改，界面刷新后被丢弃，请重新勾选并点「保存」。');
     renderNav();
     const story = current();
     const signature = tab === 'generate' ? JSON.stringify([storyId, story?.updatedAt, story?.title, story?.chapters.length, chapterIndex, editing, Boolean(task), generationError, state.draft.mode]) : tab === 'themes' ? JSON.stringify([state.settings.proseTheme, state.settings.phoneTheme, state.themes, state.settings.phoneAppearance, catalog.currentCharacter]) : '';
@@ -674,7 +678,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     } }, label('标签', input), panel);
     const open = () => {
       if (restoringFocus) return;
-      for (const other of [...openDropdowns]) if (other !== menu) setDropdownOpen(other, false);
+      for (const other of [...openDropdowns]) if (other !== menu && !setDropdownOpen(other, false)) return;
       setDropdownOpen(menu, true);
     };
     input.addEventListener('focus', open); input.addEventListener('click', open);
