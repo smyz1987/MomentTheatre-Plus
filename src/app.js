@@ -531,7 +531,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const prompt = previousStory ? previousStory.prompt : state.draft.prompt;
     if (!prompt.trim()) return notify('请先填写番外内容。', true);
     if (continuing && (!previousStory?.chapters.length || previousStory.mode === 'html' || mode === 'html')) return;
-    if (continuing && previousStory.chapters.at(-1).complete === false) return notify('请先编辑并标记最后一节完成，或删除未完成章节，再继续续写。', true);
+    if (continuing && previousStory.chapters.at(-1).complete === false) return incompleteLastChapter(previousStory);
     const controller = new AbortController();
     finishedSound.prepare();
     let readingTheme = null;
@@ -745,7 +745,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       selection.ids = visible.length && visible.every(key => selection.ids.has(key)) ? new Set() : new Set(visible);
       for (const check of shadow.querySelectorAll(`.library-select[data-selection-scope="${scope}"]`)) check.checked = selection.ids.has(check.value);
       updateSelection(scope);
-    }, { 'data-selection-all': scope, disabled: !ids.length || Boolean(task) || editing }), el('span', { 'data-selection-count': scope, role: 'status' }, `已选 ${selection.ids.size} 项`), button('删除选中', () => {
+    }, { 'data-selection-all': scope, disabled: !ids.length || Boolean(task) || editing }), el('span', { 'data-selection-count': scope, role: 'status' }, `已选 ${selection.ids.size} 项`), scope === 'stories' ? button('批量重套美化', () => bulkRestyle(selection), { class: 'text-button', disabled: !selection.ids.size || Boolean(task) || editing }) : null, button('删除选中', () => {
       updateSelection(scope);
       const ids = [...selection.ids]; if (!ids.length) return;
       confirm(scope === 'stories' ? '删除选中故事' : '删除选中剧本', `确认删除选中的 ${ids.length} 项${scope === 'stories' ? '及其全部章节' : '？已生成故事不受影响'}${scope === 'stories' ? '？' : ''}`, async () => {
@@ -927,19 +927,70 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   }
   // 章节的阅读主题是生成时冻结的快照；换美化后旧番外不会自动升级，
   // 这个入口按当前设置重拍快照（结构级原始规则一并带上），只动样式不动内容。
+  function applyReadingTheme(story, { onlyFollowing = false } = {}) {
+    let count = 0;
+    for (const ch of story.chapters) {
+      const mode = ch.mode || story.mode;
+      if (mode === 'html') continue;
+      // “仍跟随作品主题”＝没被单独换过主题的章节
+      if (onlyFollowing && (ch.themeId || story.themeId) !== story.themeId) continue;
+      const theme = resolveTheme(state, mode, state.settings[mode === 'phone' ? 'phoneTheme' : 'proseTheme']);
+      ch.themeId = theme.id;
+      ch.readingTheme = captureReadingTheme(theme, mode);
+      count++;
+    }
+    return count;
+  }
   function restyleStory(story) {
     const rows = story.chapters.filter(ch => (ch.mode || story.mode) !== 'html');
     if (story.mode === 'html' || !rows.length) return notify('这篇是 HTML 作品，没有阅读主题可套用。');
     confirm('重新套用美化', `用当前的正文／小手机主题刷新 ${rows.length} 个章节的阅读样式？只改外观，内容不变。`, async () => {
-      for (const ch of rows) {
-        const mode = ch.mode || story.mode;
-        const theme = resolveTheme(state, mode, state.settings[mode === 'phone' ? 'phoneTheme' : 'proseTheme']);
-        ch.themeId = theme.id;
-        ch.readingTheme = captureReadingTheme(theme, mode);
-      }
+      const count = applyReadingTheme(story);
       story.updatedAt = Date.now();
-      await persist(); render(); notify('已按当前美化刷新阅读样式。');
+      await persist(); render(); notify(`已按当前美化刷新 ${count} 节阅读样式。`);
     });
+  }
+  function bulkRestyle(selection) {
+    const targets = [...selection.ids].map(key => state.stories.find(s => s.id === key)).filter(s => s && s.mode !== 'html' && s.chapters.some(ch => (ch.mode || s.mode) !== 'html'));
+    if (!targets.length) return notify('选中的条目里没有可刷新的章节。');
+    let pop;
+    const runBulk = onlyFollowing => action(async () => {
+      for (const b of pop.querySelectorAll('button')) b.disabled = true;
+      let chapters = 0;
+      for (const story of targets) chapters += applyReadingTheme(story, { onlyFollowing });
+      if (!chapters) { pop.close(); render(); return notify('这些章节都单独设置过主题；选「全部章节刷新」可强制覆盖。', true); }
+      for (const story of targets) story.updatedAt = Date.now();
+      await persist(); pop.close(); selection.active = false; clearSelection('stories'); render(); notify(`已按当前美化刷新 ${targets.length} 篇作品的 ${chapters} 节。`);
+    });
+    pop = popup('批量重套美化', el('p', {}, `用当前的正文／小手机主题刷新选中的 ${targets.length} 篇作品。只改外观，内容不变。`), [
+      button('取消', () => pop.close()),
+      button('仅跟随作品主题的章节', () => runBulk(true), { class: 'outline', title: '跳过单独换过主题的章节' }),
+      button('全部章节刷新', () => runBulk(false), { class: 'primary' }),
+    ]);
+  }
+  // 续写被“最后一节未完成”拦住：直接给两个处理动作，不再只留一句提示。
+  function incompleteLastChapter(story) {
+    const last = story.chapters.at(-1);
+    const names = { character: story.snapshot?.character?.name, persona: story.snapshot?.persona?.name };
+    let pop;
+    const lock = () => { for (const b of pop.querySelectorAll('button')) b.disabled = true; };
+    const mark = button('标记完成并续写', () => action(async () => {
+      lock();
+      const mode = last.mode || story.mode;
+      try { const size = contentLength(last.content, mode, names); if (mode === 'phone') last.messageCount = size; else last.wordCount = size; } catch { /* 内容不合规时保留原计数，编辑里仍能修正 */ }
+      last.complete = true; story.updatedAt = Date.now();
+      await persist(); pop.close(); run(true);
+    }), { class: 'primary' });
+    const drop = button('删除该节并续写', () => action(async () => {
+      if (story.chapters.length <= 1) { notify('只剩这一节，删掉就没内容了；请用「标记完成」。', true); return; }
+      lock();
+      invalidateSummaries(story, story.chapters.length - 1);
+      story.chapters.pop(); story.updatedAt = Date.now();
+      chapterIndex = Math.max(0, story.chapters.length - 1);
+      await persist(); pop.close(); run(true);
+    }));
+    pop = popup('最后一节未完成', el('p', {}, `「${story.title}」的最后一节还没标记完成。为避免接在半截内容后续写，先选一种处理。`), [button('取消', () => pop.close()), drop, mark]);
+    if (story.chapters.length <= 1) drop.disabled = true;
   }
   function deleteStory(story) {
     const whole = () => confirm(story.mode === 'html' ? '删除 HTML 作品' : '删除整篇番外', `删除「${story.title}」及全部章节？`, async () => {
@@ -972,7 +1023,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     return stories.map(story => el('article', { class: 'story-row' + (selections.stories.active ? ' selection-row' : '') }, selectionCheckbox('stories',story), button(story.title, () => { if (task) return notify('请先完成当前生成。'); storyId = story.id; chapterIndex = Math.max(0, story.chapters.length - 1); tab = 'generate'; continuationOpen = false; render(); }, { class: 'story-title', disabled: selections.stories.active }),
       el('span', { class: 'story-meta' }, `${story.mode === 'html' ? '独立作品' : `${story.chapters.length} 节`} · ${new Set(story.chapters.map(ch => ch.mode || story.mode)).size > 1 ? '混合' : modeLabel(story.chapters[0]?.mode || story.mode)}`),
       el('span', { class: 'story-categories' }, story.categoryIds.map(key => state.categories.find(c => c.id === key)?.name).filter(Boolean).join(' / ') || '未分类'),
-      el('span', { class: 'story-tags' }, story.tags.slice(0, 3).join(' · ')), button('⋯', () => organize(story), { 'aria-label': `整理${story.title}`, class: 'icon-button', disabled: selections.stories.active })));
+      el('span', { class: 'story-tags' }, story.tags.slice(0, 3).join(' · ')),
+      button('续写', () => { if (task) return notify('请先完成当前生成。'); if (story.mode === 'html') return notify('HTML 作品不支持续写。'); if (!story.chapters.length) return notify('这篇番外还没有章节。'); storyId = story.id; chapterIndex = story.chapters.length - 1; tab = 'generate'; continuationOpen = true; render(); }, { class: 'text-button', 'aria-label': `续写${story.title}`, disabled: selections.stories.active || Boolean(task) }),
+      button('⋯', () => organize(story), { 'aria-label': `整理${story.title}`, class: 'icon-button', disabled: selections.stories.active })));
   }
   async function commitScripts(collections) {
     if (task) throw new Error('请等待当前生成完成，再保存或删除剧本。');

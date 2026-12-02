@@ -255,17 +255,51 @@ export function primeTavernDecor(onReady) {
     const text = node.textContent || '';
     if (/#chat\b|\.mes(?![a-z])/.test(text)) parts.push(text);
   }
+  // 少数主题把 CSS 放在同源 <link> 样式表里：内联一块都没抓到聊天规则时，空闲时按同源直链补取。
+  const linkHrefs = [];
+  try {
+    const origin = globalThis.location?.origin || '';
+    if (origin) {
+      for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) {
+        const href = link.getAttribute('href') || '';
+        if (!href || /^data:/i.test(href)) continue;
+        let url;
+        try { url = new URL(href, document.baseURI); } catch { continue; }
+        if (url.origin !== origin) continue;
+        linkHrefs.push(url.href);
+        if (linkHrefs.length >= 8) break;
+      }
+    }
+  } catch { /* 拿不到就只靠内联 */ }
   const text = parts.join('\n');
-  if (text.trim().length < 200) return;
-  const key = `${text.length}:${text.slice(0, 120)}`;
+  // 内联已经拿到聊天规则就不碰 <link>：酒馆核心样式也在 link 里且含 #chat，
+  // 一起收会把主题自己的规则挤出结构级的长度预算。只在完全落空时按 link 兜底，倒序＝后注入的优先。
+  if (text.trim()) linkHrefs.length = 0;
+  else if (linkHrefs.length) linkHrefs.reverse();
+  else return;
+  const key = `${text.length}:${text.slice(0, 120)}|${linkHrefs.join(';')}`;
   if (liveDecor.key === key) { if (liveDecor.ready) onReady?.(); return; }
   liveDecor.busy = true;
   // 放到空闲时段再解析，避免打开面板那一下卡住酒馆。
-  const run = () => {
+  const run = async () => {
+    let source = text;
+    let total = source.length;
+    if (linkHrefs.length) {
+      for (const href of linkHrefs) {
+        if (total >= 1200000) break;
+        try {
+          const response = await fetch(href, { credentials: 'same-origin', cache: 'force-cache' });
+          if (!response.ok) continue;
+          const sheet = await response.text();
+          if (sheet.length > 600000) continue;
+          if (/#chat\b|\.mes(?![a-z])/.test(sheet)) { source += `\n${sheet}`; total += sheet.length; }
+        } catch { /* 读不到跳过 */ }
+      }
+    }
     try {
-      const converted = convertTavernCss(text, 40000).css;
+      const converted = convertTavernCss(source, 40000).css;
       let native = '';
-      try { native = scopeTavernCss(text); } catch { native = ''; }
+      try { native = scopeTavernCss(source); } catch { native = ''; }
       liveDecor = { key, css: converted, native, ready: Boolean(converted || native), busy: false };
     } catch {
       liveDecor = { key, css: '', native: '', ready: false, busy: false };
@@ -273,7 +307,8 @@ export function primeTavernDecor(onReady) {
     try { onReady?.(); } catch { /* 回调里的重绘失败不影响面板 */ }
   };
   const idle = window.requestIdleCallback;
-  if (idle) idle(run, { timeout: 2000 }); else setTimeout(run, 240);
+  if (idle) idle(() => { run().catch(() => { liveDecor.busy = false; }); }, { timeout: 2000 });
+  else setTimeout(() => { run().catch(() => { liveDecor.busy = false; }); }, 240);
 }
 
 export function tavernReadingTheme(mode = 'prose', { background = false, font = true } = {}) {

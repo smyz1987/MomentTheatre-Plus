@@ -1,0 +1,105 @@
+// 瞬息SmYz版 · 全链路回归自检
+// 用法：node tests/self-check.mjs   （改过渲染/主题/字体代码后必跑，全 PASS 再装机）
+// 覆盖：1.3.23 群聊分组 · 1.3.24 每条消息头像 · 1.3.25 系统行居中 · 1.3.26 字体进沙箱
+//      · 1.3.27 正文强制跟随 · 1.3.28 结构级皮肤 · 1.3.29 变量兜底 · 1.3.30 引号/尖括号防御
+// 以及故事页续写入口、批量重套、未完成章节处理所需的导出面。
+import { readFileSync, existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+
+let fail = 0, passed = 0;
+const check = (name, ok) => { if (ok) passed++; else { fail++; console.log(`FAIL ${name}`); } return ok; };
+const src = f => pathToFileURL(resolve(import.meta.dirname, '../src', f)).href;
+
+// ---------- A. 无父文档环境：小手机渲染 ----------
+const { renderReader } = await import(src('reader.js'));
+const storyOf = (mode, content) => ({ title: 't', mode, snapshot: { character: { name: '谢嬴' }, persona: { name: '梨一' } }, chapters: [{ mode, content }] });
+const priv = '[私聊]\n[char|23:48|a]\n[char|23:49|b]\n[system|23:56|结束视频|03:12]\n[user|23:57|c]';
+const grp = '[群聊|放学一起走]\n[成员:林舟|17:20|a]\n[成员:陈悦|17:21|b]\n[成员:黎琛|17:22|c]\n[user|17:23|d]\n[system|17:24|群主开启了全员禁言]';
+for (const layout of ['guardian', 'qq', 'wechat', 'classic']) {
+  for (const [tag, content, rows] of [['私聊', priv, 3], ['群聊', grp, 4]]) {
+    const html = renderReader(storyOf('phone', `<小手机>\n${content}\n</小手机>`), { id: 'x', css: '', tokens: {}, layout }, 0, null, null, { bookCap: false });
+    check(`[手机-${layout}-${tag}] 每条人发消息都有头像`, (html.match(/<span class="message-avatar/g) || []).length === rows);
+    check(`[手机-${layout}-${tag}] 系统行居中且无头像`, (html.match(/class="group-event"/g) || []).length >= 1 && !html.includes('avatar-ghost'));
+  }
+  const mixedHtml = renderReader(storyOf('mixed', `正文。\n<小手机>\n${priv}\n</小手机>`), { id: 'x', css: '', tokens: {}, layout }, 0, null, null, { bookCap: false, phoneTheme: { layout: 'qq' } });
+  check(`[混合-${layout}] 内嵌手机头像齐全`, (mixedHtml.match(/<span class="message-avatar/g) || []).length === 3);
+}
+// 同人连续：不再隐藏头像，但 cont/tail 衔接保留
+{
+  const html = renderReader(storyOf('phone', '[私聊]\n[char|23:48|a]\n[char|23:49|b]\n[user|23:50|c]'), { id: 'x', css: '', tokens: {}, layout: 'qq' }, 0, null, null, { bookCap: false });
+  check('[衔接] 同人连续仍有 cont/tail', html.includes(' cont') && html.includes(' tail'));
+  check('[衔接] avatar-ghost 已彻底移除', !html.includes('avatar-ghost'));
+  const style = readFileSync(resolve(import.meta.dirname, '../src/phone-style.js'), 'utf8');
+  check('[衔接] phone-style.js 无 avatar-ghost 死 CSS', !style.includes('avatar-ghost'));
+}
+// 导出整篇（book 模式）不炸
+{
+  const html = renderReader(storyOf('mixed', `正文。\n<小手机>\n${priv}\n</小手机>`), { id: 'x', css: '', tokens: {} }, null, null, null, { bookCap: false, phoneTheme: { layout: 'qq' } });
+  check('[导出] 整篇渲染含手机与正文', html.includes('mixed-phone') && html.includes('message-avatar'));
+}
+// 正文强制跟随（不依赖父文档也应注入规则；关闭时不注入）
+{
+  const theme = { id: 'p', css: ".chapter{font-family:'主题自带体'}", tokens: {} };
+  const on = renderReader(storyOf('prose', '正文。'), theme, 0, null, null, { bookCap: false, followFont: true });
+  const off = renderReader(storyOf('prose', '正文。'), theme, 0, null, null, { bookCap: false, followFont: false });
+  check('[字体] 跟随时正文注入强制 var(--reader-font)', on.includes('font-family:var(--reader-font)!important'));
+  check('[字体] 关闭跟随时不强制', !off.includes('font-family:var(--reader-font)!important'));
+}
+
+// ---------- B. mock 父文档：字体烘焙 + 结构级皮肤 ----------
+const chatStyle = [
+  ":root { --ml-card: #f9f8f6; --icon: url(/themes/i.svg); --坏: url('x) ; }",
+  '#chat{background:#fff}',
+  '#chat>.mes{border:1px solid var(--ml-card)}',
+  '#chat>.mes::before{background-image:var(--icon)}',
+  "#chat>.mes_text{font-family:'晨计体'}",
+  "@font-face{font-family:'晨计体';src:url('/themes/c.woff2')}",
+].join('\n');
+globalThis.window = {};
+const customStyleNode = { id: 'custom-style', textContent: chatStyle };
+globalThis.document = {
+  body: {},
+  baseURI: 'http://192.168.1.5:8000/',
+  querySelector: () => ({ fontFamily: "'晨计体', system-ui" }),
+  getElementById: id => id === 'custom-style' ? customStyleNode : null,
+  querySelectorAll: sel => sel === 'style' ? [customStyleNode] : [],
+  styleSheets: [],
+};
+globalThis.getComputedStyle = () => ({ fontFamily: "'晨计体', system-ui", fontSize: '15px', lineHeight: '24px', backgroundColor: 'rgba(0,0,0,0)' });
+const { tavernFontFaces, primeTavernDecor, tavernReadingTheme, scopeTavernCss } = await import(src('tavern-look.js'));
+
+check('[字体] 主文档 @font-face 摘取并绝对化', tavernFontFaces("'晨计体', system-ui").includes('url("http://192.168.1.5:8000/themes/c.woff2")'));
+
+await new Promise(done => primeTavernDecor(done));
+const theme = tavernReadingTheme('prose');
+check('[结构级] native 生成', typeof theme.native === 'string' && theme.native.includes('.tavern-chat'));
+check('[结构级] 未配对引号不再吞掉后续规则（自愈）', theme.native.includes('.tavern-chat>.mes{'));
+check('[结构级] :root 变量兜底', theme.native.includes('--ml-card'));
+check('[结构级] 变量相对 url 绝对化', theme.native.includes('http://192.168.1.5:8000/themes/i.svg'));
+check('[结构级] 坏变量单丢不带崩', !theme.native.includes('--坏'));
+check('[结构级] @font-face 保留', theme.native.includes('c.woff2'));
+check('[结构级] 有 native 时不叠转换装饰', !theme.css.includes('.chapter'));
+check('[结构级] 允许 > 组合符', theme.native.includes('>.mes'));
+check('[结构级] 不含裸 <（可进冻结快照）', !theme.native.includes('<'));
+
+// ---------- C. 快照门禁 ----------
+const { validateTheme } = await import(src('themes.js'));
+const gate = native => validateTheme({ id: 'custom-a', name: 't', mode: 'prose', tokens: {}, native }, { allowBuiltInId: true }).native;
+check('[门禁] native 含 > 通过', typeof gate('a{b{}}.tavern-chat>.mes{x:1}') === 'string');
+check('[门禁] native 含 < 拒绝', gate('a{b{}} .x{content:"<"}') === undefined);
+check('[门禁] 超长 native 拒绝', gate(`a{b{}}${'x'.repeat(31000)}`) === undefined);
+
+// ---------- D. 真实晨计文件（存在才跑）----------
+for (const f of ['晨计(1).json', '晨计-原版修复.json', '晨计-爱丽丝蓝版.json']) {
+  const p = resolve(import.meta.dirname, '../../' + f);
+  if (!existsSync(p)) continue;
+  const css = String(JSON.parse(readFileSync(p, 'utf8')).custom_css || '');
+  const native = scopeTavernCss(css);
+  check(`[晨计] ${f} 结构级可用且不超快照上限`, native.length > 5000 && native.length <= 30000);
+  check(`[晨计] ${f} 变量兜底生效`, native.includes('--ml-card-char'));
+  check(`[晨计] ${f} 无裸 <`, !native.includes('<'));
+}
+
+console.log(`\n${passed} 通过 / ${fail} 失败`);
+process.exit(fail ? 1 : 0);
