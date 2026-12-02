@@ -171,7 +171,8 @@ function phoneHtml(messages, characterName, appearance, chapterNumber, layout = 
     }
     if (['call', 'video'].includes(m.type)) inner = `<span class="call-record">${phoneIcon(m.type)}<span>${escapeHtml(m.status && m.status !== '发起' ? m.status : '发起')}${m.type === 'call' ? '语音' : '视频'}通话${m.duration ? ' · ' + escapeHtml(m.duration) : ''}</span></span>`;
     if (m.type === 'retract') inner = `<div class="retracted-message"><span class="retract-notice">${escapeHtml(group ? senderName : m.sender === 'user' ? '你' : '对方')}撤回了一条消息</span><span class="retract-original">${body}</span></div>`;
-    if (group && m.sender === 'system') return `<div class="group-event">${inner}${m.time ? `<time class="message-time">${escapeHtml(m.time)}</time>` : ''}</div>`;
+    // 系统消息（通话结束等）一律居中灰字，不占发送者头像列——私聊以前漏了，会顶着对方头像显示。
+    if (m.sender === 'system') return `<div class="group-event">${inner}${m.time ? `<time class="message-time">${escapeHtml(m.time)}</time>` : ''}</div>`;
     // 皮肤聊天区：微信在会话开头和间隔 5 分钟以上时显示居中分隔行（对齐示意图顶部的
     // 「周日 16:50」）；Guardian 只在真正的间隔处显示分隔行；QQ 不显示时间戳，
     // 只在我方消息下显示"已读"。
