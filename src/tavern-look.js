@@ -507,17 +507,20 @@ export function scopeTavernCss(css, limit = 26000) {
     if (!sel) continue;
     out += `${sel}${block}`;
   }
-  // 沙箱阅读区里相对路径全部失效，统一按酒馆站点根转绝对直链。
-  if (typeof document !== 'undefined') {
-    out = out.replace(/url\(\s*(?:'([^']+)'|"([^"]+)"|([^'")\s]+))\s*\)/gi, (all, a, b, c) => {
-      const raw = (a || b || c || '').trim();
-      if (/^(?:https?:|data:|#)/i.test(raw)) return all;
-      try { return `url("${new URL(raw, document.baseURI).href}")`; } catch { return all; }
-    });
-  }
+  // 晨计这类主题把几十个变量挂在 :root——上面按聊天选择器过滤时 :root 整块被丢，
+  // 留下的装饰里 var() 全部断链。和转换版同款兜底：变量收集后挂到结构根上，
+  // 单个坏值（非 base64 的 SVG 图标等）只丢那一个。
+  // 必须先绝对化再校验：校验器只认 http(s)/data 直链，带相对路径的图标变量否则会被误扔。
+  const okVars = [...collectCustomProps(css)]
+    .map(([key, value]) => [key, absolutizeCssUrls(value)])
+    .filter(([key, value]) => { try { parseThemeCss(`.tavern-chat{${key}:${value}}`); return true; } catch { return false; } });
+  const varBlock = okVars.length ? `.tavern-chat{${okVars.map(([key, value]) => `${key}:${value}`).join(';')}}` : '';
+  out = varBlock + absolutizeCssUrls(out);
   if (out.length > limit) {
-    const cut = out.slice(0, limit), last = cut.lastIndexOf('}');
-    out = last > 0 ? cut.slice(0, last + 1) : '';
+    // 变量块必须保住（丢了装饰全断链），截断只切后面的规则文本。
+    const room = Math.max(0, limit - varBlock.length);
+    const cut = out.slice(varBlock.length, varBlock.length + room).lastIndexOf('}');
+    out = varBlock + (cut > 0 ? out.slice(varBlock.length, varBlock.length + cut + 1) : '');
   }
   return out;
 }
@@ -620,8 +623,10 @@ export function convertTavernCss(css, limit = 28000) {
   // 变量定义挂在 .chapter 上，正文与小手机章节共用同一套类名，装饰里的 var() 才拿得到值。
   // 个别变量值（非 base64 的 svg data URI 等）通不过主题校验；按单个变量校验，坏变量丢弃，
   // 避免一个坏变量把整套变量定义全部带崩（晨计主题的 5 个 toast 图标变量曾让 82 个变量全部失效）。
+  // 校验前先绝对化：校验器只认 http(s)/data 直链，带相对路径的图标变量否则会被误判成坏值。
   const okVars = new Map();
-  for (const [key, value] of vars) {
+  for (const [key, rawValue] of vars) {
+    const value = absolutizeCssUrls(rawValue);
     try { parseThemeCss(`.chapter{${key}:${value}}`); okVars.set(key, value); } catch { /* 单个坏变量丢弃 */ }
   }
   const varBlock = okVars.size ? `.chapter{position:relative;${[...okVars].map(([key, value]) => `${key}:${value}`).join(';')}}` : '';
@@ -643,6 +648,17 @@ export function convertTavernCss(css, limit = 28000) {
 }
 
 const name = raw => String(raw?.name || raw?.display_name || '酒馆美化').replace(/[<>]/g, '').trim().slice(0, 40) || '酒馆美化';
+
+// 沙箱阅读区里相对路径全部失效：把 CSS 文本里的 url(...) 按酒馆站点根转成绝对直链。
+// 必须先绝对化再进主题校验——校验器只认 http(s)/data 直链，相对路径会被误判成坏值。
+function absolutizeCssUrls(text) {
+  if (typeof document === 'undefined') return String(text || '');
+  return String(text || '').replace(/url\(\s*(?:'([^']+)'|"([^"]+)"|([^'")\s]+))\s*\)/gi, (all, a, b, c) => {
+    const raw = (a || b || c || '').trim();
+    if (/^(?:https?:|data:|#)/i.test(raw)) return all;
+    try { return `url("${new URL(raw, document.baseURI).href}")`; } catch { return all; }
+  });
+}
 
 // 识别 SillyTavern 主题／美化 JSON（带颜色字段或 custom_css，而不是瞬息自己的 tokens 格式）。
 export function isTavernThemeJson(raw) {
