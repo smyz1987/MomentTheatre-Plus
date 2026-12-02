@@ -181,8 +181,11 @@ function phoneHtml(messages, characterName, appearance, chapterNumber, layout = 
     if (gap !== null && gap < 0) gap += 1440;
     const showDivider = curMin !== null && (skin === 'wechat' ? prevMin === null || gap >= 5 : prevMin !== null && gap >= 5);
     const divider = (skin === 'wechat' || skin === 'guardian') && showDivider ? `<div class="time-divider">${escapeHtml(m.time)}</div>` : '';
-    const lastOfRun = messages[index + 1]?.sender !== m.sender || (messages[index + 1]?.group || '') !== (m.group || '');
-    const firstOfRun = (messages[index - 1]?.sender || '') !== m.sender || (messages[index - 1]?.group || '') !== (m.group || '');
+    // 群聊里 sender 都是 char，具体的人写在 speaker；分组必须连 speaker 一起比，
+    // 否则不同人连续发言会被当成同一组，中间消息的头像被隐藏。
+    const whoOf = msg => `${msg.sender}|${msg.sender === 'char' ? msg.speaker || '' : ''}`;
+    const lastOfRun = !messages[index + 1] || messages[index + 1].group !== m.group || whoOf(messages[index + 1]) !== whoOf(m);
+    const firstOfRun = index === 0 || messages[index - 1].group !== m.group || whoOf(messages[index - 1]) !== whoOf(m);
     // Guardian 的已读回执带原始时间（时间加粗），QQ 只写"已读"且只出现在我方消息组末尾。
     const receipt = skin === 'guardian' && m.sender === 'user' && lastOfRun ? `<span class="read-receipt">${m.time ? `<b>${escapeHtml(m.time)}</b> ` : ''}已读</span>` : skin === 'qq' && m.sender === 'user' && lastOfRun ? `<span class="read-receipt">已读</span>` : '';
     const inlineTime = skin === 'guardian' && m.type === 'text' && m.time ? `<time class="bubble-time">${escapeHtml(m.time)}</time>` : '';
@@ -199,7 +202,7 @@ function phoneHtml(messages, characterName, appearance, chapterNumber, layout = 
     const nameAvatar = group && m.sender !== 'user';
     const hue = Array.from(senderName).reduce((hash, char) => (hash * 31 + char.codePointAt(0)) % 360, 0);
     // 同组连续消息：cont=与上一条同发送者，tail=与下一条同发送者（气泡衔接角收小用）。
-    const prevSame = (messages[index - 1]?.sender || '') === m.sender && (messages[index - 1]?.group || '') === (m.group || '') && index > 0;
+    const prevSame = index > 0 && messages[index - 1].group === m.group && whoOf(messages[index - 1]) === whoOf(m);
     const cont = prevSame ? ' cont' : '';
     const tail = lastOfRun ? '' : ' tail';
     // 合并消息的头像位置：QQ 与 Guardian 都是"一组只显示一个"，QQ 在组尾、Guardian 在组首，
