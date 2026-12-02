@@ -499,6 +499,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         page.append(readingSurface, el('div', { class: 'actions reader-actions' },
           button('编辑', () => { editing = true; const chapter = story.chapters[chapterIndex]; editText = editablePhoneText(chapter); state.editorDraft = { storyId: story.id, chapterId: chapter.id, content: editText, title: story.title, complete: chapter.complete }; scheduleSave(); render(); }, { disabled: Boolean(task) }),
           button('复制', () => copyStory(story)), button('存为剧本', () => saveStoryAsScript(story), { disabled: Boolean(task) }), button('保存', () => organize(story), { disabled: Boolean(task) }),
+          button('重套美化', () => restyleStory(story), { disabled: Boolean(task), title: '按当前美化刷新所有章节的阅读样式' }),
           button('删除', () => deleteStory(story), { disabled: Boolean(task) })));
       }
       if (!editing && story.mode !== 'html') {
@@ -923,6 +924,22 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       label('标题', titleInput), label('粘贴', paste),
       dropdownField('导入方式', kindChoice), dropdownField('导入到', destChoice), error),
       [button('取消', () => pop.close()), doImport]);
+  }
+  // 章节的阅读主题是生成时冻结的快照；换美化后旧番外不会自动升级，
+  // 这个入口按当前设置重拍快照（结构级原始规则一并带上），只动样式不动内容。
+  function restyleStory(story) {
+    const rows = story.chapters.filter(ch => (ch.mode || story.mode) !== 'html');
+    if (story.mode === 'html' || !rows.length) return notify('这篇是 HTML 作品，没有阅读主题可套用。');
+    confirm('重新套用美化', `用当前的正文／小手机主题刷新 ${rows.length} 个章节的阅读样式？只改外观，内容不变。`, async () => {
+      for (const ch of rows) {
+        const mode = ch.mode || story.mode;
+        const theme = resolveTheme(state, mode, state.settings[mode === 'phone' ? 'phoneTheme' : 'proseTheme']);
+        ch.themeId = theme.id;
+        ch.readingTheme = captureReadingTheme(theme, mode);
+      }
+      story.updatedAt = Date.now();
+      await persist(); render(); notify('已按当前美化刷新阅读样式。');
+    });
   }
   function deleteStory(story) {
     const whole = () => confirm(story.mode === 'html' ? '删除 HTML 作品' : '删除整篇番外', `删除「${story.title}」及全部章节？`, async () => {

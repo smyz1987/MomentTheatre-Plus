@@ -239,8 +239,10 @@ function safeCssValue(value) {
 // 动态生成的“跟随酒馆”阅读主题。生成章节时会被冻结成章节自己的样式快照。
 // 跟随酒馆：除了配色和字体，也把酒馆当前生效的主题样式搬进阅读区。
 // 酒馆把主题 CSS 放在 #custom-style 里，读文本比请求整份设置（二十多 MB）便宜得多。
-let liveDecor = { key: '', css: '', ready: false, busy: false };
+let liveDecor = { key: '', css: '', native: '', ready: false, busy: false };
 export function tavernDecorCss() { return liveDecor.ready ? liveDecor.css : ''; }
+// 结构级皮肤用的原始规则（#chat 改写为 .tavern-chat，界面部件剔除），还原度最高的一档。
+export function tavernNativeDecor() { return liveDecor.ready ? liveDecor.native : ''; }
 export function primeTavernDecor(onReady) {
   if (liveDecor.busy) return;
   const parts = [];
@@ -262,9 +264,11 @@ export function primeTavernDecor(onReady) {
   const run = () => {
     try {
       const converted = convertTavernCss(text, 40000).css;
-      liveDecor = { key, css: converted, ready: Boolean(converted), busy: false };
+      let native = '';
+      try { native = scopeTavernCss(text); } catch { native = ''; }
+      liveDecor = { key, css: converted, native, ready: Boolean(converted || native), busy: false };
     } catch {
-      liveDecor = { key, css: '', ready: false, busy: false };
+      liveDecor = { key, css: '', native: '', ready: false, busy: false };
     }
     try { onReady?.(); } catch { /* 回调里的重绘失败不影响面板 */ }
   };
@@ -288,9 +292,15 @@ export function tavernReadingTheme(mode = 'prose', { background = false, font = 
     image && `background-image:linear-gradient(${colors.paper || 'rgba(255,255,255,.82)'},${colors.paper || 'rgba(255,255,255,.82)'}),url("${image}");background-size:cover;background-position:center`,
   ].filter(Boolean);
   if (declarations.length) rules.push(`${root}{${declarations.join(';')}}`);
-  const decor = tavernDecorCss();
-  if (decor) rules.push(decor);
-  return { id: tavernThemeId(mode), name: '跟随酒馆', mode, tokens, css: rules.join('\n') };
+  // 正文拿到酒馆原始规则时走结构级皮肤：阅读区按 #chat>.mes>.mes_block>.mes_text 渲染，
+  // 还原度最高；此时不再叠转换版装饰，同一套规则画两遍只会互相打架。
+  // 没有原始规则（或手机模式）退回转换版，主题至少不吃白。
+  const native = mode !== 'phone' ? tavernNativeDecor() : '';
+  if (!native) {
+    const decor = tavernDecorCss();
+    if (decor) rules.push(decor);
+  }
+  return { id: tavernThemeId(mode), name: '跟随酒馆', mode, tokens, css: rules.join('\n'), ...(native ? { native } : {}) };
 }
 
 /* ---------------- 酒馆美化主题 JSON → 瞬息阅读主题 ---------------- */
@@ -489,11 +499,21 @@ export function scopeTavernCss(css, limit = 26000) {
     }
     const block = source.slice(open, end + 1);
     i = end + 1;
+    // @font-face 没有选择器，但结构级主题的字体全靠它，保留并同样绝对化。
+    if (/^@font-face/i.test(selector.trim())) { out += `${selector}${block}`; continue; }
     if (/^@/.test(selector.trim())) continue;
     if (/display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?!\.)/i.test(block)) continue;
     const sel = selector.replace(/#chat\b/g, '.tavern-chat').trim();
     if (!sel) continue;
     out += `${sel}${block}`;
+  }
+  // 沙箱阅读区里相对路径全部失效，统一按酒馆站点根转绝对直链。
+  if (typeof document !== 'undefined') {
+    out = out.replace(/url\(\s*(?:'([^']+)'|"([^"]+)"|([^'")\s]+))\s*\)/gi, (all, a, b, c) => {
+      const raw = (a || b || c || '').trim();
+      if (/^(?:https?:|data:|#)/i.test(raw)) return all;
+      try { return `url("${new URL(raw, document.baseURI).href}")`; } catch { return all; }
+    });
   }
   if (out.length > limit) {
     const cut = out.slice(0, limit), last = cut.lastIndexOf('}');
