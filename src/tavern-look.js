@@ -385,11 +385,13 @@ function dropBrokenRules(css) {
   let i = 0;
   const n = css.length;
   while (i < n) {
-    let depth = 0, brace = -1, inStr = null, j = i;
+    let depth = 0, brace = -1, inStr = null, strAt = 0, j = i;
     for (; j < n; j++) {
       const ch = css[j];
-      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === inStr) inStr = null; continue; }
-      if (ch === '"' || ch === "'") { inStr = ch; continue; }
+      // CSS 字符串不跨行：手滑写漏的引号不能把后续整份规则吞成字符串；
+      // 换行截断时退回引号后重扫，把字符串里错过的花括号重新计入深度。
+      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === '\n' || ch === '\r') { inStr = null; j = strAt; continue; } if (ch === inStr) inStr = null; continue; }
+      if (ch === '"' || ch === "'") { inStr = ch; strAt = j; continue; }
       if (ch === '{') { if (depth === 0) brace = j; depth++; }
       else if (ch === '}') { depth--; if (depth === 0) break; }
     }
@@ -413,11 +415,13 @@ function dropInvalidRules(css) {
   let i = 0;
   const n = text.length;
   while (i < n) {
-    let depth = 0, inStr = null, j = i, open = -1;
+    let depth = 0, inStr = null, strAt = 0, j = i, open = -1;
     for (; j < n; j++) {
       const ch = text[j];
-      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === inStr) inStr = null; continue; }
-      if (ch === '"' || ch === "'") { inStr = ch; continue; }
+      // CSS 字符串不跨行：手滑写漏的引号不能把后续整份规则吞成字符串；
+      // 换行截断时退回引号后重扫，把字符串里错过的花括号重新计入深度。
+      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === '\n' || ch === '\r') { inStr = null; j = strAt; continue; } if (ch === inStr) inStr = null; continue; }
+      if (ch === '"' || ch === "'") { inStr = ch; strAt = j; continue; }
       if (ch === '{') { if (depth === 0) open = j; depth++; }
       else if (ch === '}') { depth--; if (depth === 0) break; }
     }
@@ -438,11 +442,13 @@ function prefilterTavernCss(text) {
   let i = 0;
   const n = source.length;
   while (i < n) {
-    let depth = 0, inStr = null, j = i, open = -1;
+    let depth = 0, inStr = null, strAt = 0, j = i, open = -1;
     for (; j < n; j++) {
       const ch = source[j];
-      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === inStr) inStr = null; continue; }
-      if (ch === '"' || ch === "'") { inStr = ch; continue; }
+      // CSS 字符串不跨行：手滑写漏的引号不能把后续整份规则吞成字符串；
+      // 换行截断时退回引号后重扫，把字符串里错过的花括号重新计入深度。
+      if (inStr) { if (ch === '\\') { j++; continue; } if (ch === '\n' || ch === '\r') { inStr = null; j = strAt; continue; } if (ch === inStr) inStr = null; continue; }
+      if (ch === '"' || ch === "'") { inStr = ch; strAt = j; continue; }
       if (ch === '{') { if (depth === 0) open = j; depth++; }
       else if (ch === '}') { depth--; if (depth === 0) break; }
     }
@@ -515,7 +521,10 @@ export function scopeTavernCss(css, limit = 26000) {
     .map(([key, value]) => [key, absolutizeCssUrls(value)])
     .filter(([key, value]) => { try { parseThemeCss(`.tavern-chat{${key}:${value}}`); return true; } catch { return false; } });
   const varBlock = okVars.length ? `.tavern-chat{${okVars.map(([key, value]) => `${key}:${value}`).join(';')}}` : '';
-  out = varBlock + absolutizeCssUrls(out);
+  // SVG 贴图常写成 url('data:image/svg+xml,<svg…>')：章节冻结快照不许带尖括号，
+  // 原生 utf8 的尖括号统一百分号编码，浏览器照样能解码。
+  out = absolutizeCssUrls(varBlock + out).replace(/url\((["'])([\s\S]*?)\1\)/gi, (all, q, inner) =>
+    `url("${inner.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/"/g, '%22')}")`);
   if (out.length > limit) {
     // 变量块必须保住（丢了装饰全断链），截断只切后面的规则文本。
     const room = Math.max(0, limit - varBlock.length);

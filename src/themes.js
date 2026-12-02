@@ -37,7 +37,8 @@ export function validateTheme(raw, { allowBuiltInId = false } = {}) {
     name: raw.name.trim().slice(0, 60), mode: raw.mode, tokens, css,
     ...(raw.mode === 'phone' && PHONE_LAYOUTS.includes(raw.layout) ? { layout: raw.layout } : {}),
     // 结构级皮肤用的原始规则：跟主题一起存，下次打开不用再读一次 27MB 的设置。
-    native: typeof raw.native === 'string' && raw.native.length <= 30000 && !/[<>]/.test(raw.native) ? raw.native : undefined };
+    // 门禁只防 `<`（能打开 HTML 标签）；`>` 是合法选择器组合符（.tavern-chat>.mes），不能拦。
+    native: typeof raw.native === 'string' && raw.native.length <= 30000 && !raw.native.includes('<') ? raw.native : undefined };
 }
 export function resolveTheme(state, mode, themeId) {
   const target = themeMode(mode);
