@@ -60,8 +60,10 @@ function pairCustomBlocks(text) {
     cursor = m.index + m[0].length;
     changed = true;
   }
-  // 断流停在最后一张卡中途：没有闭标签也按“卡片直到结尾”收掉，不再爆码。
-  if (depth > 0 && HTML_TAG_RE.test(text.slice(innerFrom))) {
+  // 断流停在最后一张卡中途：闭标签缺失也收成“卡片直到结尾”，不再爆码。
+  // 但只有开标签后面紧跟真卡片标记才触发——指令复读式的 <orange> 后面接的是文字，
+  // 若无条件吞尾会把整章正文卷进一张卡。
+  if (depth > 0 && /^\s*<(?:div|style|section|table|svg|p|ul|ol|img|center|h[1-3])\b/i.test(text.slice(innerFrom))) {
     out += text.slice(cursor, cardStart) + '<瞬息-html>';
     cursor = innerFrom;
     changed = true;

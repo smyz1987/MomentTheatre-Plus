@@ -25,8 +25,16 @@ export function selectedRegexRules(detail, settings, field = 'regexPresets') {
   return detail.rules.filter(r => selected.includes(r.id)).map(r => ({ ...r, ...selection?.edits?.[r.id], disabled: false }));
 }
 export function stripDefaultFilters(text) {
-  return String(text ?? '').replace(/<(think|thinking|cot)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+  const source = String(text ?? '');
+  let out = source.replace(/<(think|thinking|cot)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<(?:think|thinking|cot)\b[^>]*>[\s\S]*$/gi, '').replace(/<!--[\s\S]*?(?:-->|$)/gi, '');
+  // 弱模型常把思维链开标签整个丢掉，只剩孤儿闭标签：开头到闭标签全属于思维链，一并去掉。
+  // 只在原文从未出现过开标签时才这样吞前奏，避免误伤成对思维链之后的正文。
+  if (/<\/(?:think|thinking|cot)\s*>/i.test(out) && !/<(?:think|thinking|cot)\b/i.test(source)) {
+    const orphan = out.match(/^[\s\S]*?<\/(?:think|thinking|cot)\s*>/i);
+    out = out.slice(orphan[0].length);
+  }
+  return out;
 }
 export function compileRegex(expression) {
   const source = String(expression || '');

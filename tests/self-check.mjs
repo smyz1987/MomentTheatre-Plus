@@ -162,5 +162,38 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[中插] 中文开头的段落绝不成卡', !normalizeLeakedHtml('“你好。”<div>黏在正文后的标签</div>').includes('瞬息-html'));
 }
 
+// ---------- G. 思维链内的 <orange> 复读不得劫持卡片配对 ----------
+{
+  const leaked = [
+    '<thinking>规划一下：',
+    "- 插入两个精致的'<orange>'互动模块(符合要求，非黑灰色系，可爱/酸涩/手写/拟物风格)。",
+    '- 字数必须极其扎实、充沛、深入骨髓的细腻。',
+    '</thinking>',
+    '',
+    '<shunxi-title>退潮时的河滩与两只水鸟',
+    '</shunxi-title>',
+    '',
+    '【状态栏开始】',
+    '卷番外·《退潮时的河滩与两只水鸟》',
+    '【状态栏结束】',
+    '九月开学的时候，昭会县的天气总是又闷又黏。',
+    '',
+    '<orange>',
+    '<div style="width:310px">真实卡片内容</div>',
+    '</orange>',
+    '',
+    '他合上了本子。',
+  ].join('\n');
+  const story = { title: 't', mode: 'prose', snapshot: { character: { name: '齐喻' }, persona: { name: '梨一' } }, chapters: [{ mode: 'prose', content: leaked }] };
+  const out = renderReader(story, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false });
+  check('[思维链] 链内复读不再制造吞章大卡', (out.match(/<iframe/g) || []).length === 1);
+  check('[思维链] 链内文字彻底消失', !out.includes('互动模块') && !out.includes('扎实'));
+  check('[思维链] 真实卡片照常渲染', out.includes('真实卡片内容') || (out.match(/srcdoc="[^"]*310px/)));
+  check('[思维链] 状态栏与正文不再挤成一坨', out.includes('九月开学的时候') && out.includes('【状态栏开始】\n卷番外') && (out.match(/class="paragraph"/g) || []).length >= 2);
+  check('[思维链] 标题标签不再漏字进正文', !out.includes('shunxi-title'));
+  const { normalizeCustomCards } = await import(src('mixed-format.js'));
+  check('[中插] 开标签后接纯文字不吞尾成卡', !normalizeCustomCards('前段。\n\n<orange>后面全是没有标签的正文文字').includes('瞬息-html'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

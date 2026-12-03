@@ -5,7 +5,7 @@ import { PHONE_CSS } from './phone-style.js';
 import { PROSE_CSS } from './prose.js';
 import { compileThemeCss, trimFonts } from './theme-css.js';
 import { scopeCss } from './scope-css.js';
-import { renderRegexProse } from './preset-regex.js';
+import { renderRegexProse, stripDefaultFilters } from './preset-regex.js';
 import { emptyProseIssue, originalProse } from './prose-diagnostics.js';
 import { effectiveFont, tavernFontLinks, tavernFontFaces, tavernFontFamily } from './tavern-look.js';
 import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, normalizeLeakedHtml, customCardResidue, MIXED_CAPS } from './mixed-format.js';
@@ -275,7 +275,11 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
     let content;
     // 正文／小手机章节里也可能出现世界书带来的卡片：世界书常用自己的包裹标签（<orange> 等），
     // 先把这类“标签内是真的 HTML”的片段归一成卡片，再判断要不要走卡片渲染；没卡片时仍是纯正文。
-    const bodySource = mode === 'html' ? chapter.content : normalizeLeakedHtml(normalizeCustomCards(chapter.content));
+    // 思维链必须最先清洗：模型会把世界书指令里的 <orange> 示例复读进链内，
+    // 若先做卡片配对，链内示例会被当成卡头，一路吞到第一张真卡的闭标签，整段挤成一张大卡。
+    // 标题控制标签同样先摘掉：它属于协议而非正文，预设正则没跑到的路径兜底。
+    const preCleaned = stripDefaultFilters(chapter.content).replace(/<shunxi-title>[\s\S]*?<\/shunxi-title>\s*/gi, '');
+    const bodySource = mode === 'html' ? chapter.content : normalizeLeakedHtml(normalizeCustomCards(preCleaned));
     // 归一化后仍残留且内含真 HTML 的自定义标签 = 没见过的写法，进报错记录供定位，不再静默爆码。
     if (mode !== 'html') { const residue = customCardResidue(bodySource); if (residue) onWarnings?.([`中插卡片标签未被识别（已按原样显示）：${residue}`]); }
     if (mode === 'mixed' || (mode !== 'html' && hasMixedBlocks(bodySource))) {
