@@ -22,7 +22,7 @@ import { defaultRegexSelection, selectedRegexRules, transformProse } from './pre
 import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
-import { VERSION, modeLabel, clone, id, newStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
+import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
 import { LibraryStore } from './storage.js';
 import { LibraryLocation } from './library-location.js';
 import { BUILTIN_THEMES, validateTheme, resolveTheme, captureReadingTheme, resolveChapterTheme, removeImportedTheme, themeChoices, isTavernThemeId, tavernThemeId, TAVERN_THEME_IDS, tavernReadingTheme } from './themes.js';
@@ -324,7 +324,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     if (lostDraft && ready) notify('刚才有面板存在未保存的修改，界面刷新后被丢弃，请重新勾选并点「保存」。');
     renderNav();
     const story = current();
-    const signature = tab === 'generate' ? JSON.stringify([storyId, story?.updatedAt, story?.title, story?.chapters.length, chapterIndex, editing, Boolean(task), generationError, state.draft.mode]) : tab === 'themes' ? JSON.stringify([state.settings.proseTheme, state.settings.phoneTheme, state.themes, state.settings.phoneAppearance, catalog.currentCharacter]) : '';
+    const signature = tab === 'generate' ? JSON.stringify([storyId, story?.updatedAt, story?.title, story?.chapters.length, chapterIndex, editing, Boolean(task), generationError, state.draft.mode]) : tab === 'themes' ? JSON.stringify([state.settings.proseTheme, state.settings.phoneTheme, state.settings.proseFontSize, state.settings.phoneFontSize, state.themes, state.settings.phoneAppearance, catalog.currentCharacter]) : '';
     let entry = panes.get(tab);
     if (!switching || !entry || entry.signature !== signature || !['generate','themes'].includes(tab)) {
       const page = tab === 'generate' ? generationPage() : tab === 'scripts' ? scriptsPage() : tab === 'library' ? libraryPage() : tab === 'themes' ? themesPage() : settingsPage();
@@ -348,7 +348,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     if(!locked)protection.replaceChildren();
     if(!locked)return;
     for(const control of shadow.querySelectorAll('input,textarea,select,button')){
-      if(control.matches('.tabs button,.story-title,.chapter-buttons button,.reading-toggle,.library-protection button,textarea[readonly]')||['收起瞬息，生成继续','关闭'].includes(control.getAttribute('aria-label'))||['关闭','取消','复制'].includes(control.textContent.trim()))continue;
+      if(control.matches('.tabs button,.story-title,.chapter-buttons button,.reading-toggle,.library-protection button,.storage-diagnostic,textarea[readonly]')||['收起瞬息，生成继续','关闭'].includes(control.getAttribute('aria-label'))||['关闭','取消','复制'].includes(control.textContent.trim()))continue;
       control.disabled=true;
     }
   }
@@ -551,6 +551,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     task = generation; launcher.classList.remove('complete'); launcher.classList.add('busy'); render();
     host.onMainConflict = () => { generation.conflict = true; controller.abort(); };
     try {
+      // 一次操作（含自动补足与重试）固定沿用同一份预设快照，中途换预设不会让半篇番外两种风格。
+      const operationPreset = host.presetForOperation(settings, previousStory?.snapshot?.characterIndex);
       if (!previousStory && host.characterSources) {
         const detail = await host.characterSources(); syncCharacterBooks(state.settings, detail);
         settings.books = [...state.settings.books]; settings.bookCharacter = detail.key;
@@ -558,10 +560,10 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       await persist();
       readingTheme = mode === 'html' ? null : captureReadingTheme(resolveTheme(state, mode, settings[mode === 'phone' ? 'phoneTheme' : 'proseTheme']), mode);
       if (readingTheme && !preview) readerAssets.prepare(renderReader(sampleStory(mode), readingTheme, 0)).catch(() => {});
-      const snapshot = previousStory?.snapshot || await host.snapshot(settings);
+      const snapshot = previousStory?.snapshot ? { ...previousStory.snapshot, ...operationPreset } : await host.snapshot(settings, operationPreset);
       generation.readingRegex = unfinished?.readingRegex || [];
       if ((mode === 'prose' || mode === 'html' || mode === 'mixed') && !unfinished) {
-        try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(settings.preset), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
+        try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
         if ((mode === 'prose' || mode === 'mixed') && snapshot.characterKey) generation.readingRegex.push(...selectedRegexRules({ key:snapshot.characterKey, rules:snapshot.characterRegex || [] }, settings, 'regexCharacters')); 
       }
@@ -588,7 +590,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       } });
       if (controller.signal.aborted) throw new DOMException('已停止', 'AbortError');
       if (unfinished) { Object.assign(unfinished, result, { sourceContent: generation.sourceContent || unfinished.sourceContent }); invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); }
-      else appendChapter(generation.story, { ...result, readingRegex: generation.readingRegex, instruction: generation.instruction, mode, phoneAppearance: appearance, themeId: readingTheme?.id || '', readingTheme });
+      else appendChapter(generation.story, { ...result, readingRegex: generation.readingRegex, instruction: generation.instruction, mode, phoneAppearance: appearance, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] });
       if (result.content.trim()) generation.story.summaries.push(...(result.summaries || []));
       generation.appended = true;
       if (result.title && needsTitle) generation.story.title = result.title;
@@ -612,9 +614,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       else notify(`本节已生成 · ${result.actual}${result.unit}${result.rounds ? ` · 自动补写 ${result.rounds} 轮` : ''}`);
     } catch (error) {
       if (controller.signal.aborted) await new Promise(resolve=>setTimeout(resolve,0));
-      if (!generation.appended && generation.story && (generation.partial.trim() || generation.sourceContent?.trim())) {
+      if (generation.stage !== '读取资料' && !generation.appended && generation.story && (generation.partial.trim() || generation.sourceContent?.trim())) {
         const retainedContent = generation.partial || (mode === 'html' ? generation.sourceContent : splitSummaryReply(generation.sourceContent).body);
-        try { if (unfinished) { unfinished.content = retainedContent; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: ['prose', 'mixed'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
+        try { if (unfinished) { unfinished.content = retainedContent; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: ['prose', 'mixed'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
         catch (saveError) { report(saveError, '保存资料'); }
       }
       if (!continuing && generation.story && generation.story.chapters.length === 0) {
@@ -792,9 +794,36 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     }), button('全选', () => { for (const row of rows()) selected.add(row.id); draw(); remove.disabled = !selected.size; }), remove, button('关闭', () => pop.close())]);
   }
   function organize(story) {
+    let selectedIndex = story.id === storyId ? Math.min(chapterIndex, story.chapters.length - 1) : 0;
+    let single = false, suggestedTitle = story.title;
+    const titleForSelection = () => {
+      if (!single) return story.title;
+      const suffix = ' · 第 ' + (selectedIndex + 1) + ' 节';
+      return story.title.slice(0, 120 - suffix.length) + suffix;
+    };
     const title = el('input', { value: story.title, maxlength: 120 });
+    const refreshTitle = () => {
+      const next = titleForSelection();
+      if (!title.value.trim() || title.value === suggestedTitle) title.value = next;
+      suggestedTitle = next;
+    };
+    let range = null;
+    if (story.chapters.length > 1) {
+      const chapterSelect = el('select', { 'aria-label': '选择章节', onChange: e => { selectedIndex = Number(e.target.value); refreshTitle(); } },
+        story.chapters.map((ch, i) => el('option', { value: i }, '第 ' + (i + 1) + ' 节 · ' + modeLabel(ch.mode || story.mode))));
+      chapterSelect.value = String(selectedIndex); chapterSelect.hidden = true;
+      const scope = el('select', { 'aria-label': '保存范围', onChange: e => { single = e.target.value === 'single'; chapterSelect.hidden = !single; refreshTitle(); } },
+        el('option', { value: 'all' }, '整篇'), el('option', { value: 'single' }, '单独一节'));
+      range = el('div', { class: 'field' }, el('span', { class: 'field-label' }, '保存范围'), el('div', { class: 'save-range' }, scope, chapterSelect));
+    }
     const tags = el('input', { value: story.tags.join('，'), placeholder: '用逗号分隔，如：现代，甜，已完结' });
-    const categorySet = new Set(story.categoryIds);
+    const lastCategories = (state.settings.lastStoryCategoryIds || []).filter(key => state.categories.some(c => c.id === key));
+    const initialCategories = enabled => !story.saved && enabled && state.settings.lastStoryCategoryIds ? lastCategories : story.categoryIds;
+    let categorySet = new Set(initialCategories(state.settings.useLastStoryCategories)), categoriesEdited = false;
+    const remember = el('input', { type: 'checkbox', checked: state.settings.useLastStoryCategories === true, onChange: () => {
+      if (!categoriesEdited) categorySet = new Set(initialCategories(remember.checked));
+      paintCategories();
+    } });
     const names = () => state.categories.filter(c => categorySet.has(c.id)).map(c => c.name).join('、') || '未分类';
     const choices = dropdown('分类（多选）', names(), 'category-dropdown');
     const optionList = el('div', { class: 'category-options' });
@@ -804,6 +833,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const query = search.value.trim().toLocaleLowerCase();
       const visible = state.categories.filter(c => c.name.toLocaleLowerCase().includes(query));
       optionList.replaceChildren(...visible.map(c => choiceRow(el('input', { type:'checkbox', checked:categorySet.has(c.id), 'aria-label':'归入' + c.name, onChange:e => {
+        categoriesEdited = true;
         if (e.target.checked) categorySet.add(c.id); else categorySet.delete(c.id);
         choices.caption.textContent = names(); choices.caption.title = names();
       } }), c.name)));
@@ -811,29 +841,35 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       choices.caption.textContent = names(); choices.caption.title = names();
     };
     choices.panel.append(search, optionList, el('div', {class:'category-create-row'}, empty, button('新建分类', () => addCategory(created => {
-      categorySet.add(created.id); search.value = ''; paintCategories(); setDropdownOpen(choices.menu, true);
+      categoriesEdited = true; categorySet.add(created.id); search.value = ''; paintCategories(); setDropdownOpen(choices.menu, true);
     }), {class:'text-button'})));
     paintCategories();
     let pop,saving=false;
+    const selectedStory = () => single ? singleChapterStory(story, selectedIndex, title.value.trim() || suggestedTitle) : { ...story, title: title.value.trim() || suggestedTitle };
     const saveStory=button('保存',()=>action(async()=>{
-      const updated={...story,title:title.value.trim()||story.title,tags:parseTags(tags.value),categoryIds:[...categorySet],saved:true,updatedAt:Date.now()};
+      const updated={...selectedStory(),tags:parseTags(tags.value),categoryIds:[...categorySet],saved:true,updatedAt:Date.now()};
       const controls=[...pop.querySelectorAll('input,textarea,select,button')].map(control=>[control,control.disabled]);
       saving=true;for(const [control] of controls)control.disabled=true;saveStory.textContent='保存中…';
       try{
         await new Promise(resolve=>setTimeout(resolve,0));
-        await commitLibrary(s => ({stories:s.stories.map(item=>item.id===updated.id?updated:item),settings:catalogSettings(s,'stories',updated.tags)}));
+        await commitLibrary(s => ({
+          stories: single ? [updated, ...s.stories] : s.stories.map(item => item.id === updated.id ? updated : item),
+          settings: { ...catalogSettings(s, 'stories', updated.tags), useLastStoryCategories: remember.checked, lastStoryCategoryIds: updated.categoryIds.slice() }
+        }));
         const titleChanged=updated.title!==story.title;
-        Object.assign(story,updated);state.stories=state.stories.map(item=>item.id===story.id?story:item);
+        if (!single) { Object.assign(story,updated);state.stories=state.stories.map(item=>item.id===story.id?story:item); }
         pop.close();
         // Collection metadata does not change the reading document. Keep its
         // connected iframe, scroll and scripts unless the title actually changed.
-        if(tab!=='generate'||storyId!==story.id||titleChanged)render();
+        if(tab!=='generate'||storyId!==story.id||(!single && titleChanged))render();
         notify('已保存到收藏。');
       }finally{saving=false;for(const [control,disabled] of controls)control.disabled=disabled;saveStory.textContent='保存';if(!store.health.writable)applyReadOnly();}
     }),{class:'primary'});
-    pop = popup('保存番外', el('div', {}, label(story.chapters.every(ch => (ch.mode || story.mode) === 'phone') ? '收藏名称' : '标题', title), el('div', { class: 'field' }, el('span', { class: 'field-label' }, '分类'), choices.menu), tagEditor('stories', tags)), [button('取消', () => pop.close()),saveStory]);
+    const categoryHeader = el('div', { class: 'save-category-heading' }, el('span', { class: 'field-label' }, '分类'),
+      el('label', { class: 'check-row' }, remember, '使用上次分类'));
+    pop = popup('保存番外', el('div', {}, range, label(story.chapters.every(ch => (ch.mode || story.mode) === 'phone') ? '收藏名称' : '标题', title), el('div', { class: 'field' }, categoryHeader, choices.menu), tagEditor('stories', tags)), [button('取消', () => pop.close()),saveStory]);
     pop.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
-    const exportButton = button('导出', () => exportStory({ ...story, title: title.value.trim() || story.title }), { class: 'text-button save-story-export', disabled: !story.chapters.length });
+    const exportButton = button('导出', () => exportStory(selectedStory()), { class: 'text-button save-story-export', disabled: !story.chapters.length });
     const heading = pop.querySelector('.popup-heading');
     heading.insertBefore(exportButton, heading.lastElementChild);
   }
@@ -1204,7 +1240,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   }
   function sampleStory(mode) {
     const mixedPreview = `${PROSE_PREVIEW_CONTENT}\n\n<小手机>\n[私聊]\n[char|21:40|今晚的雨好像不会停。]\n[user|21:41|那就别走了。]\n</小手机>\n\n<瞬息-html>\n<div class="demo-card"><span class="demo-kicker">今夜天气</span><strong>18°C · 小雨</strong><span class="demo-note">风从江面吹过来</span></div>\n<style>.demo-card{display:grid;gap:6px;padding:20px 22px;border-radius:18px;background:linear-gradient(140deg,#eef2f5,#e2e8ef);color:#2b3138}.demo-kicker{font-size:11px;letter-spacing:.24em;opacity:.55}.demo-card strong{font-size:20px;font-weight:500}.demo-note{font-size:12px;opacity:.6}</style>\n</瞬息-html>`;
-    return { title: mode === 'phone' ? '晚安之前' : PROSE_PREVIEW_TITLE, mode, snapshot: { character: { name: preview ? '林舟' : catalog.currentCharacter || '角色' } }, chapters: [{ complete: true, ...(mode === 'phone' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), ...(mode === 'mixed' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), content: mode === 'phone' ? serializePhone([...PHONE_EXAMPLES, { type: 'retract', sender: 'char', time: '23:54', text: '其实，只是想多听一会儿你的声音。' }]) : mode === 'mixed' ? mixedPreview : PROSE_PREVIEW_CONTENT }] };
+    return { title: mode === 'phone' ? '晚安之前' : PROSE_PREVIEW_TITLE, mode, snapshot: { character: { name: preview ? '林舟' : catalog.currentCharacter || '角色' } }, chapters: [{ complete: true, readingFontSize: state.settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'], ...(mode === 'phone' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), ...(mode === 'mixed' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), content: mode === 'phone' ? serializePhone([...PHONE_EXAMPLES, { type: 'retract', sender: 'char', time: '23:54', text: '其实，只是想多听一会儿你的声音。' }]) : mode === 'mixed' ? mixedPreview : PROSE_PREVIEW_CONTENT }] };
   }
   async function savePhoneAppearance(value) {
     const previous = state.settings.phoneAppearance;
@@ -1324,9 +1360,18 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const previewPanel = el('div', { class: 'skin-preview' });
       const refreshPreview = () => previewPanel.replaceChildren(el('p', { class: 'muted' }, `正在预览：${title} · ${resolveTheme(state, mode, state.settings[key]).name}`), makeReader(sampleStory(mode), 0, state.settings[key]));
       const choice = singleChoice(title, themeChoices(state, mode), state.settings[key], value => { selectReadingTheme(mode, value); activate(); scheduleSave(); refreshPreview(); });
+      // 分模式字号：随新章节冻结保存（chapter.readingFontSize），旧章节保持当时的大小；选“主题默认”则跟随主题。
+      const sizeKey = mode + 'FontSize';
+      const size = el('select', { 'aria-label': title + '字号', onChange: e => {
+        if (e.target.value) state.settings[sizeKey] = Number(e.target.value);
+        else delete state.settings[sizeKey];
+        activate(); scheduleSave(); refreshPreview();
+      } }, el('option', { value: '' }, '主题默认'), ...Array.from({ length: 13 }, (_, i) => el('option', { value: i + 12 }, (i + 12) + ' px')));
+      size.value = String(state.settings[sizeKey] || '');
       choice.addEventListener('focusin', activate); refreshPreview(); refreshers.push(refreshPreview);
       const refreshPhone = () => { activate(); refreshPreview(); };
-      return el('div', { class: `skin-column ${skinPreview === mode ? 'current-preview' : ''}`, 'data-mode': mode, onPointerdown: activate }, dropdownField(title, choice), previewPanel,
+      const controls = el('div', { class: 'skin-controls' }, dropdownField(title, choice), el('label', { class: 'field' }, el('span', { class: 'field-label' }, '字号'), size));
+      return el('div', { class: `skin-column ${skinPreview === mode ? 'current-preview' : ''}`, 'data-mode': mode, onPointerdown: activate }, controls, previewPanel,
         mode === 'phone' ? el('div', { class: 'phone-customization' }, button('修改备注', () => editPhoneRemark(refreshPhone), { class: 'text-button' }), button('修改头像与背景', () => editPhoneAvatars(refreshPhone), { class: 'text-button' })) : null);
     });
     // 面板关闭时预览被 park，重新打开时由这里按当前主题重建。
@@ -1969,7 +2014,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           sourceRow('当前面具', el('div', { class: 'source-text persona-current' }, el('strong', {}, s.personaMode === 'custom' ? s.customPersonaName || '我' : catalog.currentPersona || '我'), (() => { const arrow = button('', editPersona, { class: 'source-arrow icon-button', 'aria-label': '编辑当前面具' }); arrow.innerHTML = phoneIcon('arrow'); return arrow; })())),
           sourceSelector('preset'), regexSelector(), regexSelector('character'), sourceSelector('book')),
         el('div', { class: 'context-row' }, el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readContext, onChange: e => { update('readContext', e.target.checked); render(); } }), '读取正文上下文'),
-          el('input', { type: 'number', min: 1, max: 200, value: s.contextCount, disabled: !s.readContext, 'aria-label': '读取最近消息数', onChange: e => { update('contextCount', Math.min(200, Math.max(1, Math.floor(Number(e.target.value)) || 10))); e.target.value = s.contextCount; } }), el('small', {}, '条'))),
+          el('input', { type: 'number', min: 1, max: 200, value: s.contextCount, disabled: !s.readContext, 'aria-label': '读取最近消息数', onChange: e => { update('contextCount', Math.min(200, Math.max(1, Math.floor(Number(e.target.value)) || 10))); e.target.value = s.contextCount; } }), el('small', {}, '条')),
+        el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readMemoryExtensions === true, onChange: e => update('readMemoryExtensions', e.target.checked) }), '读取记忆扩展（Horae／柏宝书）')),
       el('section', { class: 'settings-group', 'data-tour': 'look' }, el('h2', {}, '外观'),
         el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.followFont !== false, onChange: e => { update('followFont', e.target.checked); render(); } }), '字体跟随酒馆'),
         el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.followBackground === true, onChange: e => { update('followBackground', e.target.checked); render(); } }), '背景沿用酒馆聊天背景'),
@@ -1989,7 +2035,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         el('p', { class: 'muted' }, '请养成定期备份的习惯，重要修改前建议先备份全部资料。')),
       el('section', { class: 'settings-group' }, el('h2', {}, '云同步'), syncPanel()),
       el('section', { class: 'settings-group update-group' }, el('h2', {}, '更新'), el('p', {}, `当前版本 · ${VERSION}`), el('p', { class: 'muted' }, '1.3.0：新增混合模式（正文／小手机／网页卡片同篇穿插）、阅读区字体与美化跟随酒馆、可导入酒馆美化 JSON、标签多选、文本与源码两种复制、外部文本导入；原版功能全部保留。'), button('检查更新', () => action(async () => { notify('正在检查更新…'); notify(await host.checkUpdate()); }))),
-      el('section', { class: 'settings-group' }, el('h2', {}, '报错记录'), el('div', { class: 'error-list', 'aria-live': 'polite' }, errorRows())));
+      el('section', { class: 'settings-group' }, el('div', { class: 'error-heading' }, el('h2', {}, '报错记录'), button('复制存储诊断', () => copyLibraryDiagnostic(store.journalDiagnostic(state)), { class: 'text-button storage-diagnostic' })), el('div', { class: 'error-list', 'aria-live': 'polite' }, errorRows())));
   }
   function exportCategories() {
     const choices = [...state.categories, { id: 'uncategorized', name: '未分类' }], selected = new Set(choices.map(c => c.id));

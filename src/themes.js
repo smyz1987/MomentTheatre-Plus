@@ -7,6 +7,7 @@ import { TAVERN_THEME_IDS, isTavernThemeId, tavernReadingTheme, tavernThemeId } 
 export { BUILTIN_THEMES, THEME_ALIASES, RETIRED_THEME_IDS, TAVERN_THEME_IDS, isTavernThemeId, tavernThemeId, tavernReadingTheme };
 // 混合章节的正文与卡片沿用正文主题；小手机沿用手机主题。
 export const themeMode = mode => mode === 'mixed' ? 'prose' : mode;
+export const validReadingSize = size => Number.isInteger(size) && size >= 12 && size <= 24;
 export function resolveLegacyTheme(state, mode, themeId) {
   const target = themeMode(mode);
   return state.themes.find(t => t.id === themeId && t.mode === target) || LEGACY_THEMES.find(t => t.id === themeId && t.mode === target) || resolveTheme(state, mode, themeId);

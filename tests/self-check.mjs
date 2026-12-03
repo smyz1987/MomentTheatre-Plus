@@ -195,5 +195,45 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[中插] 开标签后接纯文字不吞尾成卡', !normalizeCustomCards('前段。\n\n<orange>后面全是没有标签的正文文字').includes('瞬息-html'));
 }
 
+// ---------- H. 上游 1.2.10 搬运：单节收藏 / 记住分类 / 节级字号 / 记忆开关 ----------
+{
+  const { newStory, singleChapterStory, normalizeState } = await import(src('model.js'));
+  const story = { ...newStory({ title: '全篇', prompt: 'p', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } } }),
+    chapters: [{ id: 'c1', mode: 'prose', content: '一' }, { id: 'c2', mode: 'phone', content: '二' }, { id: 'c3', mode: 'prose', content: '三', readingFontSize: 20 }] };
+  const pick = singleChapterStory(story, 2, '全篇 · 第 3 节');
+  check('[单节收藏] 只留所选节且另起新篇', pick.chapters.length === 1 && pick.chapters[0].content === '三' && pick.id !== story.id);
+  check('[单节收藏] 节级字号随节带走', pick.chapters[0].readingFontSize === 20);
+  check('[单节收藏] 越界选择报错而非空篇', (() => { try { singleChapterStory(story, 9, 'x'); return false; } catch { return true; } })());
+  const st = normalizeState({ schemaVersion: 1, settings: { proseFontSize: 18, phoneFontSize: 99, readMemoryExtensions: true, useLastStoryCategories: true, lastStoryCategoryIds: ['a', 'b'] } });
+  check('[字号] 合法字号入库、越界丢弃', st.settings.proseFontSize === 18 && !Object.hasOwn(st.settings, 'phoneFontSize'));
+  check('[记忆] 三个新开关持久化', st.settings.readMemoryExtensions === true && st.settings.useLastStoryCategories === true && st.settings.lastStoryCategoryIds.join(',') === 'a,b');
+  check('[记忆] 缺省不写入保持旧校验形状', !Object.hasOwn(normalizeState({ schemaVersion: 1, settings: {} }).settings, 'readMemoryExtensions'));
+}
+{
+  const { categoryPatch } = await import(src('library-collections.js'));
+  const st2 = { categories: [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }], stories: [{ id: 's1', categoryIds: ['a', 'b'], tags: [] }], settings: { lastStoryCategoryIds: ['a', 'b'] } };
+  const patch = categoryPatch(st2, 'delete', ['b']);
+  check('[记住分类] 删分类同步清出上次分类', patch.settings?.lastStoryCategoryIds?.join(',') === 'a');
+  const clean = categoryPatch({ categories: [{ id: 'a', name: '甲' }], stories: [{ id: 's1', categoryIds: [], tags: [] }], settings: { lastStoryCategoryIds: ['z'] } }, 'delete', ['a']);
+  check('[记住分类] 未命中上次分类时不动 settings', clean.settings === undefined);
+}
+{
+  const sized = renderReader({ title: 't', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'prose', content: '正文。', readingFontSize: 20 }] }, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false });
+  check('[节级字号] 渲染注入 @layer 强制层', sized.includes('@layer shunxi-reading-size') && sized.includes('font-size:20px!important'));
+  const plain = renderReader({ title: 't', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'prose', content: '正文。' }] }, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false });
+  check('[节级字号] 未设字号不注入', !plain.includes('shunxi-reading-size'));
+  const phoneSized = renderReader({ title: 't', mode: 'phone', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'phone', content: '<小手机>\n[甲|12:00|你好]\n</小手机>', readingFontSize: 16 }] }, { id: 'x', css: '', tokens: {}, layout: 'qq' }, 0, null, null, { bookCap: false });
+  check('[节级字号] 小手机按气泡目标注入', phoneSized.includes('font-size:16px!important') && phoneSized.includes('.bubble'));
+}
+{
+  const host = readFileSync(resolve(import.meta.dirname, '../src/host.js'), 'utf8');
+  check('[预设] 请求参数兜底表已就位', host.includes('presetRequestDefaults') && host.includes('temperature') && host.includes('reasoning_effort'));
+  check('[预设] 生成按操作时刻快照取预设', host.includes('presetForOperation'));
+  check('[记忆] 注入受开关约束', host.includes('readMemoryExtensions === true'));
+  check('[记忆] Horae 与柏宝书两路都读', host.includes('readHoraeMemory') && host.includes('readBaiBaiMemory'));
+  const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
+  check('[保存] run() 使用操作内预设且写入节级字号', app.includes('presetForOperation') && app.includes('readingFontSize: settings['));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
