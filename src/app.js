@@ -419,7 +419,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     }
     const themeForChapter = ch => previewThemeId ? resolveTheme(state, ch.mode || story.mode, previewThemeId) : resolveChapterTheme(state, story, ch);
     const issues = [];
-    const dpChapter = index !== null && state.settings.duanpingEnabled === true && ['prose', 'mixed'].includes(mode) ? story.chapters[index] : null;
+    const dpChapter = index !== null && state.settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode) ? story.chapters[index] : null;
     const duanpingData = dpChapter?.rdpc?.paragraphs?.length ? { paragraphs: dpChapter.rdpc.paragraphs, prefs: normalizeDuanpingPrefs(state.settings.duanpingPrefs), storyId: story.id, chapterId: dpChapter.id } : null;
     const html = renderReader(story, themeForChapter(story.chapters[index ?? 0] || {}), index, themeForChapter, warnings => {
       for (const warning of warnings) if (!readingWarnings.has(warning)) { readingWarnings.add(warning); report(new Error(warning), '正文正则'); }
@@ -609,7 +609,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       if (readingTheme && !preview) readerAssets.prepare(renderReader(sampleStory(mode), readingTheme, 0)).catch(() => {});
       const snapshot = previousStory?.snapshot ? { ...previousStory.snapshot, ...operationPreset } : await host.snapshot(settings, operationPreset);
       generation.readingRegex = unfinished?.readingRegex || [];
-      const duanpingOn = settings.duanpingEnabled === true && (mode === 'prose' || mode === 'mixed') && !preview;
+      const duanpingOn = settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode) && !preview;
       const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
       if ((mode === 'prose' || mode === 'html' || mode === 'mixed') && !unfinished) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }

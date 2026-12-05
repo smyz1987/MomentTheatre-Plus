@@ -329,7 +329,7 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
   check('[段评] 设置开关与结果拆块接线', app.includes("update('duanpingEnabled'") && app.includes('duanpingSplitAuxiliary(result.content)') && app.includes('duanpingKeepOwn(records, unfinished.rdpc)'));
   check('[段评] 消息桥按 token+章节双绑定校验', app.includes("data.type === 'shunxi-rdpc'") || app.includes("data.action === 'record'"));
-  check('[段评] 仅正文与混合模式启用', app.includes("settings.duanpingEnabled === true && (mode === 'prose' || mode === 'mixed')"));
+  check('[段评] 正文/混合/不限模式启用', app.includes("settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode)") && app.includes("['prose', 'mixed', 'any'].includes(mode) ? story.chapters[index]"));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);
