@@ -226,6 +226,12 @@ export class TavernHost {
       : manager.getCompletionPresetByName?.(actual)?.extensions?.regex_scripts;
     return { name: actual, rules: normalizeRegexRules(rules) };
   }
+  globalRegexDetail() {
+    // 酒馆「正则脚本 → 全局」列表即 extension_settings.regex，对象与预设正则同形。
+    // 每次现读：正则会话中可被增删，引用不能缓存。
+    const rules = this.getContext()?.extensionSettings?.regex;
+    return { key: '__global__', name: '全局脚本', rules: normalizeRegexRules(rules) };
+  }
   async characterSources() {
     const c = this.getContext(), index = c.characterId;
     const initial = index == null ? null : c.characters?.[index];

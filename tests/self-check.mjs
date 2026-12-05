@@ -235,5 +235,46 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[保存] run() 使用操作内预设且写入节级字号', app.includes('presetForOperation') && app.includes('readingFontSize: settings['));
 }
 
+// ---------- I. 1.3.39：从本节分支 + 全局脚本自选 ----------
+{
+  const { newStory, appendChapter, forkStory, normalizeState } = await import(src('model.js'));
+  const story = newStory({ title: '原篇', prompt: 'p', mode: 'prose', themeId: 't', snapshot: { character: { name: '甲' } } });
+  story.saved = true; story.categoryIds = ['c1']; story.tags = ['x'];
+  for (const c of ['一', '二', '三', '四']) appendChapter(story, { content: c + '。', complete: true });
+  story.summaries = [{ through: 2, from: 1, kind: 'segment', text: 's' }, { through: 4, from: 3, kind: 'segment', text: 's2' }];
+  const fork = forkStory(story, 3, '原篇·分支');
+  check('[分支] 复制前 k 节且章节标识重发', fork.chapters.length === 3 && fork.chapters.map(c => c.content).join('|') === '一。|二。|三。' && fork.chapters.every(c => !story.chapters.some(o => o.id === c.id)));
+  check('[分支] 摘要只保留覆盖范围内的', fork.summaries.length === 1 && fork.summaries[0].through === 2);
+  check('[分支] 分类标签快照随篇带走且原篇不动', fork.categoryIds.join() === 'c1' && fork.tags.join() === 'x' && story.chapters.length === 4 && fork.saved === false);
+  check('[分支] 越界与非法节数报错', (() => { try { forkStory(story, 0, 'a'); forkStory(story, 5, 'a'); forkStory(story, 1.5, 'a'); return false; } catch { return true; } })());
+  check('[分支] 全篇范围可整篇复制', forkStory(story, 4, '全').chapters.length === 4);
+  check('[分支] 复制篇可再续写不冲突', (() => { appendChapter(fork, { content: '五。', complete: true }); return fork.chapters.length === 4 && story.chapters.length === 4; })());
+  const normalized = normalizeState({ schemaVersion: 1, settings: { regexGlobals: { __global__: { selected: ['r1'], edits: {} } } } });
+  check('[全局脚本] normalizeState 收选并保留选择', normalized.settings.regexGlobals.__global__.selected.join() === 'r1');
+  check('[全局脚本] 缺省为空对象', normalizeState({ schemaVersion: 1, settings: {} }).settings.regexGlobals && Object.keys(normalizeState({ schemaVersion: 1, settings: {} }).settings.regexGlobals).length === 0);
+}
+{
+  const { defaultRegexSelection, selectedRegexRules } = await import(src('preset-regex.js'));
+  const rules = [
+    { id: 'g1', scriptName: '输出用', findRegex: '/a/', replaceString: 'b', disabled: false, placement: [2] },
+    { id: 'g2', scriptName: '已禁用', findRegex: '/c/', replaceString: '', disabled: true, placement: [2] },
+    { id: 'g3', scriptName: '仅提示词', findRegex: '/d/', replaceString: '', disabled: false, placement: [0], promptOnly: true },
+  ];
+  const detail = { key: '__global__', name: '全局脚本', rules };
+  check('[全局脚本] 默认只选启用且作用于输出的', defaultRegexSelection(rules).join() === 'g1');
+  check('[全局脚本] 无选择记录走默认', selectedRegexRules(detail, { regexGlobals: {} }, 'regexGlobals').map(r => r.id).join() === 'g1');
+  check('[全局脚本] 手选覆盖默认', selectedRegexRules(detail, { regexGlobals: { __global__: { selected: ['g1', 'g3'], edits: {} } } }, 'regexGlobals').map(r => r.id).join() === 'g1,g3');
+}
+{
+  const host = readFileSync(resolve(import.meta.dirname, '../src/host.js'), 'utf8');
+  check('[全局脚本] host 现读 extensionSettings.regex', host.includes('globalRegexDetail') && host.includes('extensionSettings?.regex'));
+  const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
+  check('[全局脚本] 生成时并入且排在角色之后', app.includes("selectedRegexRules(host.globalRegexDetail(), settings, 'regexGlobals')") && app.indexOf("'regexCharacters'") < app.indexOf("'regexGlobals'"));
+  check('[全局脚本] 选择面板已挂第三源', app.includes("regexSelector('global')") && app.includes("'全局脚本'"));
+  check('[全局脚本] 全局源不抢占预设刷新钩子', app.includes('if (!character && !global) refreshRegexOptions = refresh;'));
+  check('[分支] 阅读页按钮存在且 HTML 篇不显示', app.includes("button('从本节分支'") && app.includes("story.mode === 'html' ? null : button('从本节分支'"));
+  check('[分支] 分完落到生成页并展开续写', app.includes("tab = 'generate'; continuationOpen = true;") && app.includes('fork.saved = true'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

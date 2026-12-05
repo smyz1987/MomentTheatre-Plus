@@ -1,0 +1,5 @@
+2026/11/19-04:29:12.315 1039c Creating DB D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default\EdgeCoupons/coupons_data.db since it was missing.
+2026/11/19-04:29:12.332 1039c Reusing MANIFEST D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default\EdgeCoupons/coupons_data.db/MANIFEST-000001
+2026/11/19-04:29:14.587 1154 Level-0 table #5: started
+2026/11/19-04:29:14.592 1154 Level-0 table #5: 683273 bytes OK
+2026/11/19-04:29:14.598 1154 Delete type=0 #3

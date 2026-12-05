@@ -7,7 +7,7 @@ import { captureReadingTheme, resolveTheme, resolveLegacyTheme, validateTheme, v
 
 import { createId } from './id.js';
 
-export const VERSION = '1.3.38';
+export const VERSION = '1.3.39';
 export const normalizeMode = mode => ['prose', 'phone', 'html', 'mixed'].includes(mode) ? mode : 'prose';
 export const modeLabel = mode => ({ prose: '正文', phone: '小手机', html: 'HTML', mixed: '混合' }[mode] || '正文');
 export const SCHEMA = 1;
@@ -18,7 +18,7 @@ export const unique = values => [...new Set(values)];
 export const clamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Number(value))) : fallback;
 export const DEFAULT_SETTINGS = Object.freeze({
   theme: 'day', apiMode: 'main', endpoint: '', model: '', character: '', persona: '', books: [], preset: '',
-  readContext: false, contextCount: 10, words: 5000, targetMessages: 50, maxTokens: 60000, stream: true, regexPresets: {}, regexCharacters: {}, bookCharacter: '', characterBooks: {},
+  readContext: false, contextCount: 10, words: 5000, targetMessages: 50, maxTokens: 60000, stream: true, regexPresets: {}, regexCharacters: {}, regexGlobals: {}, bookCharacter: '', characterBooks: {},
   proseTheme: 'prose-stamp', phoneTheme: 'phone-light', launcherEnabled: true, launcher: { x: null, y: null }, models: [], modelsEndpoint: '',
   personaMode: 'current', customPersonaName: '', customPersonaDescription: '', presetOverrides: {}, bookOverrides: {}, stickers: DEFAULT_STICKERS, stickerCatalogVersion: 2, stickerDraft: null,
   readScale: 1, tourDone: false, libraryCss: true,
@@ -53,6 +53,16 @@ export function singleChapterStory(story, chapterIndex, title) {
     mode: chapter.mode || story.mode, themeId: chapter.themeId || story.themeId, snapshot: story.snapshot });
   copy.chapters = [{ ...clone(chapter), id: id() }];
   return copy;
+}
+export function forkStory(story, chapterCount, title) {
+  const count = Number(chapterCount);
+  if (!Number.isInteger(count) || count < 1 || count > story.chapters.length) throw new Error('分支章节不在本篇范围内。');
+  const fork = newStory({ title, prompt: story.prompt, mode: story.mode, themeId: story.themeId, snapshot: story.snapshot });
+  fork.chapters = story.chapters.slice(0, count).map(chapter => ({ ...clone(chapter), id: id() }));
+  fork.summaries = (story.summaries || []).filter(x => x.through <= count).map(x => clone(x));
+  fork.categoryIds = [...story.categoryIds];
+  fork.tags = [...story.tags];
+  return fork;
 }
 export function removeCategory(state, categoryId) {
   state.categories = state.categories.filter(c => c.id !== categoryId);
@@ -98,7 +108,7 @@ export function normalizeState(raw) {
   state.settings.books = strings(s.books);
   state.settings.bookCharacter = text(s.bookCharacter, 2000);
   state.settings.characterBooks = Object.fromEntries(Object.entries(s.characterBooks || {}).slice(0, 1000).map(([key, value]) => [key, { selected:strings(value?.selected), linked:strings(value?.linked) }]));
-  for (const field of ['regexPresets', 'regexCharacters']) state.settings[field] = Object.fromEntries(Object.entries(s[field] || {}).slice(0, 1000).map(([name, config]) => [name, {
+  for (const field of ['regexPresets', 'regexCharacters', 'regexGlobals']) state.settings[field] = Object.fromEntries(Object.entries(s[field] || {}).slice(0, 1000).map(([name, config]) => [name, {
     selected: strings(config.selected, 200),
     edits: Object.fromEntries(Object.entries(config.edits || {}).slice(0, 200).map(([key, rule]) => [key, normalizeRegexRules([{ ...rule, id: key }])[0]])),
   }]));

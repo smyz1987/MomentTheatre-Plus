@@ -1,0 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { parsePhoneReport, serializePhone } from '../src/phone-format.js';
+const I = JSON.parse(readFileSync(new URL('./test-inputs.json', import.meta.url), 'utf8'));
+const LF = String.fromCharCode(10);
+const rows = parsePhoneReport(I.replyRow, {}).messages;
+console.log('reply5:', JSON.stringify(rows[0]));
+const ser = serializePhone(rows);
+const back = parsePhoneReport(ser, {}).messages;
+console.log('roundtrip:', JSON.stringify(back) === JSON.stringify(rows), '| out:', ser.trim().split(LF).pop());
+const mix = parsePhoneReport(I.foreignRow, {}).messages;
+console.log('foreign 1msg:', mix.length === 1, '| text has real LF:', mix.length === 1 && mix[0].text.includes(LF));
+const t = parsePhoneReport(I.typesRow, {}).messages;
+console.log('transfer:', t[0].type === 'transfer', 'sticker:', t[1].type === 'sticker', 'call:', t[2].type === 'call');
+const g = parsePhoneReport(I.groupRow, {}).messages;
+console.log('group:', g[0].sender, g[0].speaker, '| group:', g[0].group);
+const legacy = parsePhoneReport(I.legacyRow, {}).messages;
+console.log('legacy:', legacy.length === 1);

@@ -1,0 +1,17 @@
+2026-11-18 20:29:09.856: [INFO] CurrentProfilePath: D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default
+2026-11-18 20:29:09.856: [INFO] Profiles total count: 1
+2026-11-18 20:29:09.856: [INFO] Profile: name=用户配置 1 path=D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default lastActive=2026-11-18T20:29:09.834Z
+2026-11-18 20:29:09.856: [INFO] LastUsedProfileDir: D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default
+2026-11-18 20:29:09.856: [INFO] MostRecentlyActiveProfile: name=用户配置 1 path=D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\edge-profile-f1\Default lastActive=2026-11-18T20:29:09.834Z
+2026-11-18 20:29:09.856: [INFO] OnDoneLoading sync enabled: 0
+2026-11-18 20:29:09.856: [INFO] BookmarkModelLoaded, ids_reassigned: 0
+2026-11-18 20:29:09.856: [INFO] BookmarksLoadDropped droppedNodes=0
+2026-11-18 20:29:09.857: [INFO] BookmarksSnapshot Startup total=2 bar=2 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-18 20:29:09.913: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 0
+2026-11-18 20:29:10.054: [INFO] VisibilityChanged: 0
+2026-11-18 20:29:13.728: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 0
+2026-11-18 20:29:13.733: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-18 20:29:13.736: [INFO] Primary account changed.
+2026-11-18 20:29:13.736: [INFO] OnPrimaryAccountChanged PrimaryAccountChangeEvent::Type::kSet
+2026-11-18 20:29:13.743: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-18 20:29:14.995: [INFO] BookmarksSnapshot Shutdown total=2 bar=2 other=0 mobile=0 showBar=0 showBarNTP=1

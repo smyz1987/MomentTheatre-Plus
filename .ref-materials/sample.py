@@ -1,0 +1,68 @@
+from PIL import Image
+import os
+SRC = r"D:\yiyou\酒馆\MomentTheatre-Plus\.ref-materials\extracted"
+def px(name, x, y, label):
+    im = Image.open(os.path.join(SRC, name)).convert("RGB")
+    r,g,b = im.getpixel((x,y))
+    print(f"{label}: #{r:02x}{g:02x}{b:02x}")
+# --- QQ blue (013223) ---
+px("TempDragFile_20261118_013223.png", 645, 890, "C-blue right bubble fill")
+px("TempDragFile_20261118_013223.png", 645, 940, "C-blue right bubble fill2")
+px("TempDragFile_20261118_013223.png", 200, 1175, "C-blue left bubble fill")
+px("TempDragFile_20261118_013223.png", 600, 1030, "C-blue quote text")
+px("TempDragFile_20261118_013223.png", 660, 1105, "C-blue yidu")
+px("TempDragFile_20261118_013223.png", 100, 1180, "C-blue page bg")
+px("TempDragFile_20261118_013223.png", 220, 60, "C-blue name color")
+px("TempDragFile_20261118_013223.png", 260, 100, "C-blue handle color")
+px("TempDragFile_20261118_013223.png", 45, 70, "C-blue back arrow")
+px("TempDragFile_20261118_013223.png", 660, 1600, "C-blue smiley")
+px("TempDragFile_20261118_013223.png", 380, 1597, "C-blue input pill bg")
+# --- light blue C (013217) ---
+px("TempDragFile_20261118_013217.png", 610, 630, "C-lblue right bubble fill")
+px("TempDragFile_20261118_013217.png", 220, 225, "C-lblue left bubble fill")
+px("TempDragFile_20261118_013217.png", 200, 250, "C-lblue quote glyph")
+px("TempDragFile_20261118_013217.png", 660, 690, "C-lblue yidu")
+px("TempDragFile_20261118_013217.png", 400, 400, "C-lblue page bg")
+px("TempDragFile_20261118_013217.png", 230, 55, "C-lblue name")
+px("TempDragFile_20261118_013217.png", 300, 98, "C-lblue handle")
+px("TempDragFile_20261118_013217.png", 650, 85, "C-lblue wifi icon")
+px("TempDragFile_20261118_013217.png", 760, 82, "C-lblue gear")
+# --- B&W B (013021) ---
+px("TempDragFile_20261118_013021.png", 620, 205, "B-bw right bubble fill")
+px("TempDragFile_20261118_013021.png", 300, 207, "B-bw right bubble text-white")
+px("TempDragFile_20261118_013021.png", 150, 374, "B-bw left text")
+px("TempDragFile_20261118_013021.png", 150, 395, "B-bw left underline")
+px("TempDragFile_20261118_013021.png", 400, 480, "B-bw narration text")
+px("TempDragFile_20261118_013021.png", 300, 615, "B-bw quote line text")
+px("TempDragFile_20261118_013021.png", 120, 613, "B-bw quote bar")
+px("TempDragFile_20261118_013021.png", 360, 770, "B-bw time sep")
+px("TempDragFile_20261118_013021.png", 400, 800, "B-bw page bg")
+px("TempDragFile_20261118_013021.png", 280, 57, "B-bw name")
+px("TempDragFile_20261118_013021.png", 650, 1540, "B-bw input pill bg")
+# --- white dreamy A (012947) ---
+px("TempDragFile_20261118_012947.png", 570, 185, "A-white right bubble fill")
+px("TempDragFile_20261118_012947.png", 600, 250, "A-white right bubble border")
+px("TempDragFile_20261118_012947.png", 250, 478, "A-white left bubble fill")
+px("TempDragFile_20261118_012947.png", 620, 385, "A-white yidu text")
+px("TempDragFile_20261118_012947.png", 390, 1300, "A-white time sep")
+px("TempDragFile_20261118_012947.png", 395, 47, "A-white title")
+px("TempDragFile_20261118_012947.png", 400, 90, "A-white subtitle italic")
+px("TempDragFile_20261118_012947.png", 400, 1000, "A-white page bg")
+# --- starry A (012952) ---
+px("TempDragFile_20261118_012952.png", 570, 190, "A-dark right bubble fill")
+px("TempDragFile_20261118_012952.png", 200, 480, "A-dark left bubble fill")
+px("TempDragFile_20261118_012952.png", 620, 390, "A-dark yidu")
+px("TempDragFile_20261118_012952.png", 395, 47, "A-dark title")
+# --- lavender B (013044) ---
+px("TempDragFile_20261118_013044.png", 620, 205, "B-lav right bubble fill")
+px("TempDragFile_20261118_013044.png", 150, 374, "B-lav left text")
+px("TempDragFile_20261118_013044.png", 400, 480, "B-lav narration")
+px("TempDragFile_20261118_013044.png", 400, 800, "B-lav page bg")
+px("TempDragFile_20261118_013044.png", 640, 1540, "B-lav input pill")
+# --- faded gray B (013031) ---
+px("TempDragFile_20261118_013031.png", 620, 205, "B-fade right bubble fill")
+px("TempDragFile_20261118_013031.png", 150, 374, "B-fade left text")
+px("TempDragFile_20261118_013031.png", 400, 800, "B-fade page bg")
+# --- blue palm A (012956) ---
+px("TempDragFile_20261118_012956.png", 570, 185, "A-blue right bubble fill")
+px("TempDragFile_20261118_012956.png", 100, 1000, "A-blue page bg")

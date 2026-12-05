@@ -22,7 +22,7 @@ import { defaultRegexSelection, selectedRegexRules, transformProse } from './pre
 import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
-import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
+import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, forkStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
 import { LibraryStore } from './storage.js';
 import { LibraryLocation } from './library-location.js';
 import { BUILTIN_THEMES, validateTheme, resolveTheme, captureReadingTheme, resolveChapterTheme, removeImportedTheme, themeChoices, isTavernThemeId, tavernThemeId, TAVERN_THEME_IDS, tavernReadingTheme } from './themes.js';
@@ -508,7 +508,20 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         readingSurface = el('div', { class: 'reading-surface' }, makeReader(story, chapterIndex), collapse);
         page.append(readingSurface, el('div', { class: 'actions reader-actions' },
           button('编辑', () => { editing = true; const chapter = story.chapters[chapterIndex]; editText = editablePhoneText(chapter); state.editorDraft = { storyId: story.id, chapterId: chapter.id, content: editText, title: story.title, complete: chapter.complete }; scheduleSave(); render(); }, { disabled: Boolean(task) }),
-          button('复制', () => copyStory(story)), button('存为剧本', () => saveStoryAsScript(story), { disabled: Boolean(task) }), button('保存', () => organize(story), { disabled: Boolean(task) }),
+          button('复制', () => copyStory(story)), button('存为剧本', () => saveStoryAsScript(story), { disabled: Boolean(task) }),
+          story.mode === 'html' ? null : button('从本节分支', () => action(async () => {
+            const count = chapterIndex + 1;
+            const base = `${story.title}·分支`;
+            const taken = new Set(state.stories.map(s => s.title));
+            let forkTitle = base, n = 2;
+            while (taken.has(forkTitle)) forkTitle = `${base}${n++}`;
+            const fork = forkStory(story, count, forkTitle);
+            fork.saved = true;
+            state.stories.unshift(fork);
+            storyId = fork.id; chapterIndex = fork.chapters.length - 1; tab = 'generate'; continuationOpen = true;
+            await persist(); render(); notify(`已复制前 ${count} 节为「${forkTitle}」，可直接续写分支。`);
+          }), { disabled: Boolean(task) }),
+          button('保存', () => organize(story), { disabled: Boolean(task) }),
           button('重套美化', () => restyleStory(story), { disabled: Boolean(task), title: '按当前美化刷新所有章节的阅读样式' }),
           button('删除', () => deleteStory(story), { disabled: Boolean(task) })));
       }
@@ -566,6 +579,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
         if ((mode === 'prose' || mode === 'mixed') && snapshot.characterKey) generation.readingRegex.push(...selectedRegexRules({ key:snapshot.characterKey, rules:snapshot.characterRegex || [] }, settings, 'regexCharacters')); 
+        // 全局脚本排在预设、角色之后：与阅读页里“先专属后通用”的直觉一致。
+        try { generation.readingRegex.push(...selectedRegexRules(host.globalRegexDetail(), settings, 'regexGlobals')); }
+        catch (error) { report(error, '读取全局脚本'); }
       }
       if (mode === 'html') { generation.readingRegex = htmlFilterRules(generation.readingRegex); }
       const needsTitle = mode !== 'phone' && (previousStory?.title === '未命名番外' || !(previousStory?.chapters || []).some(ch => ['prose', 'mixed'].includes(ch.mode || previousStory.mode))); 
@@ -1669,7 +1685,10 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     return sourceRow(title, menu);
   }
   function regexSelector(kind = 'preset') {
-    const character = kind === 'character', title = character ? '角色正则' : '预设正则', field = character ? 'regexCharacters' : 'regexPresets';
+    const character = kind === 'character', global = kind === 'global';
+    const title = character ? '角色正则' : global ? '全局脚本' : '预设正则';
+    const field = character ? 'regexCharacters' : global ? 'regexGlobals' : 'regexPresets';
+    const emptyText = global ? '全局暂无脚本' : `此${character ? '角色' : '预设'}暂无正则`;
     const { menu, caption, panel } = dropdown(title + '（多选）', '正在读取…');
     const row = sourceRow(title, menu); row.classList.add('regex-source-row');
     let request = 0;
@@ -1679,7 +1698,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const draft = read(), original = JSON.stringify(draft);
       const patch = value => ({ [field]: { ...state.settings[field], [key]: value } });
       const name = rule => draft.edits[rule.id]?.scriptName || rule.scriptName;
-      const updateCaption = () => { caption.textContent = detail.rules.filter(rule => draft.selected.includes(rule.id)).map(name).join('、') || (detail.rules.length ? '选择正则（可多选）' : `此${character ? '角色' : '预设'}暂无正则`); caption.title = caption.textContent; };
+      const updateCaption = () => { caption.textContent = detail.rules.filter(rule => draft.selected.includes(rule.id)).map(name).join('、') || (detail.rules.length ? '选择正则（可多选）' : emptyText); caption.title = caption.textContent; };
       updateCaption();
       const body = el('div', {}, detail.rules.length ? detail.rules.map(rule => {
         const check = el('input', { type:'checkbox', checked:draft.selected.includes(rule.id), 'aria-label':'使用正则' + name(rule), onChange:e => {
@@ -1701,7 +1720,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           pop.addEventListener('close', () => paint(detail), { once:true });
         }, { class:'source-arrow icon-button', 'aria-label':'查看正则：' + name(rule) });
         arrow.innerHTML = phoneIcon('arrow'); return choiceRow(check, name(rule), arrow);
-      }) : el('p', {class:'muted'}, `此${character ? '角色' : '预设'}暂无正则。`));
+      }) : el('p', {class:'muted'}, emptyText));
       sourceMenuControls(menu, panel, body, () => JSON.stringify(draft) !== original, () => patch(draft));
       menu.onSourceClose = () => paint(detail);
     };
@@ -1709,14 +1728,14 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const currentRequest = ++request, preset = state.settings.preset;
       caption.textContent = '正在读取…'; panel.replaceChildren();
       try {
-        const detail = character ? catalog.characterSources || {key:'',name:'',rules:[]} : await host.presetRegexDetail(preset);
+        const detail = global ? host.globalRegexDetail() : character ? catalog.characterSources || {key:'',name:'',rules:[]} : await host.presetRegexDetail(preset);
         if (currentRequest === request && row.isConnected) paint(detail);
       } catch(error) {
         if (currentRequest !== request || !row.isConnected) return;
         caption.textContent = '读取失败'; panel.append(el('p', {class:'muted'}, '读取失败，请刷新酒馆资料。')); report(error, '读取' + title);
       }
     };
-    if (!character) refreshRegexOptions = refresh;
+    if (!character && !global) refreshRegexOptions = refresh;
     queueMicrotask(refresh);
     return row;
   }
@@ -2012,7 +2031,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       el('section', { class: 'settings-group' }, el('h2', {}, '人物与资料'),
         el('div', { class: 'sources-compact' }, sourceRow('当前角色', el('div', { class: 'source-text' }, el('strong', {}, catalog.currentCharacter || '未打开角色聊天'))),
           sourceRow('当前面具', el('div', { class: 'source-text persona-current' }, el('strong', {}, s.personaMode === 'custom' ? s.customPersonaName || '我' : catalog.currentPersona || '我'), (() => { const arrow = button('', editPersona, { class: 'source-arrow icon-button', 'aria-label': '编辑当前面具' }); arrow.innerHTML = phoneIcon('arrow'); return arrow; })())),
-          sourceSelector('preset'), regexSelector(), regexSelector('character'), sourceSelector('book')),
+          sourceSelector('preset'), regexSelector(), regexSelector('character'), regexSelector('global'), sourceSelector('book')),
         el('div', { class: 'context-row' }, el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readContext, onChange: e => { update('readContext', e.target.checked); render(); } }), '读取正文上下文'),
           el('input', { type: 'number', min: 1, max: 200, value: s.contextCount, disabled: !s.readContext, 'aria-label': '读取最近消息数', onChange: e => { update('contextCount', Math.min(200, Math.max(1, Math.floor(Number(e.target.value)) || 10))); e.target.value = s.contextCount; } }), el('small', {}, '条')),
         el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readMemoryExtensions === true, onChange: e => update('readMemoryExtensions', e.target.checked) }), '读取记忆扩展（Horae／柏宝书）')),
