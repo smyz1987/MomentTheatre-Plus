@@ -579,9 +579,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
         if ((mode === 'prose' || mode === 'mixed') && snapshot.characterKey) generation.readingRegex.push(...selectedRegexRules({ key:snapshot.characterKey, rules:snapshot.characterRegex || [] }, settings, 'regexCharacters')); 
-        // 全局脚本排在预设、角色之后：与阅读页里“先专属后通用”的直觉一致。
+        // 全局正则排在预设、角色之后：与阅读页里“先专属后通用”的直觉一致。
         try { generation.readingRegex.push(...selectedRegexRules(host.globalRegexDetail(), settings, 'regexGlobals')); }
-        catch (error) { report(error, '读取全局脚本'); }
+        catch (error) { report(error, '读取全局正则'); }
       }
       if (mode === 'html') { generation.readingRegex = htmlFilterRules(generation.readingRegex); }
       const needsTitle = mode !== 'phone' && (previousStory?.title === '未命名番外' || !(previousStory?.chapters || []).some(ch => ['prose', 'mixed'].includes(ch.mode || previousStory.mode))); 
@@ -1686,9 +1686,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   }
   function regexSelector(kind = 'preset') {
     const character = kind === 'character', global = kind === 'global';
-    const title = character ? '角色正则' : global ? '全局脚本' : '预设正则';
+    const title = character ? '角色正则' : global ? '全局正则' : '预设正则';
     const field = character ? 'regexCharacters' : global ? 'regexGlobals' : 'regexPresets';
-    const emptyText = global ? '全局暂无脚本' : `此${character ? '角色' : '预设'}暂无正则`;
+    const emptyText = global ? '全局暂无正则' : `此${character ? '角色' : '预设'}暂无正则`;
     const { menu, caption, panel } = dropdown(title + '（多选）', '正在读取…');
     const row = sourceRow(title, menu); row.classList.add('regex-source-row');
     let request = 0;
