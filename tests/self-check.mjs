@@ -330,6 +330,8 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 设置开关与结果拆块接线', app.includes("update('duanpingEnabled'") && app.includes('duanpingSplitAuxiliary(result.content)') && app.includes('duanpingKeepOwn(records, unfinished.rdpc)'));
   check('[段评] 消息桥按 token+章节双绑定校验', app.includes("data.type === 'shunxi-rdpc'") || app.includes("data.action === 'record'"));
   check('[段评] 正文/混合/不限模式启用', app.includes("settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode)") && app.includes("['prose', 'mixed', 'any'].includes(mode) ? story.chapters[index]"));
+  const promptSrc = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');
+  check('[段评] 首节请求也带本次要求', promptSrc.includes("现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}"));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);
