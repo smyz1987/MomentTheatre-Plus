@@ -6,6 +6,7 @@ import { buildMessages } from './prompt.js';
 import { summaryPlan, summaryInstruction, splitSummaryReply, summarySettings, summaryStarted } from './summary-protocol.js';
 import { mixedWordCount } from './mixed-format.js';
 import { countReadableWords } from './word-count.js';
+import { duanpingSplitAuxiliary } from './duanping.js';
 
 export const countWords = countReadableWords;
 export function readableText(content, mode, names) {
@@ -17,7 +18,9 @@ const checkInput = messages => {
   const size = messages.reduce((n,m) => n + m.content.length, 0);
   if (size > 1000000) throw new Error('请求输入超过一百万字符的保护上限。');
 };
-export async function generateChapter({ host, settings, snapshot, story, prompt, mode, instruction = '', signal, onChunk, onPhase, onWarnings, onTitle, summary, initialContent = '', manualTopUp = false, onSource }) {
+export async function generateChapter({ host, settings, snapshot, story, prompt, mode, instruction = '', duanping = '', signal, onChunk, onPhase, onWarnings, onTitle, summary, initialContent = '', manualTopUp = false, onSource }) {
+  // 段评开启时：数据块不进展示层，也不回喂给模型；metrics 保留原始文本，由调用方统一拆块。
+  const dpShown = value => duanping ? duanpingSplitAuxiliary(value).body : value;
   if (mode === 'html') {
     if (story?.chapters?.length) throw new Error('HTML 作品不支持续写。');
     const messages = buildMessages({ snapshot, prompt, mode, maxInputChars: 1000000 });
@@ -38,7 +41,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
   const requestLimit = manualTopUp ? 1 : 1 + (settings.autoTopUp !== false ? limit : 0);
   const plan = summaryPlan((story?.chapters.length || 0) + 1, mode);
   const requestSettings = summarySettings(settings, plan);
-  const base = buildMessages({ snapshot, prompt, mode, instruction, chapters: story?.chapters || [], words: settings.words, targetMessages: target, stickers: settings.stickers, summary, summaries: story?.summaries || [], summaryPlan: plan, maxInputChars: 1000000 });
+  const base = buildMessages({ snapshot, prompt, mode, instruction: [instruction, duanping].filter(Boolean).join('\n\n'), chapters: story?.chapters || [], words: settings.words, targetMessages: target, stickers: settings.stickers, summary, summaries: story?.summaries || [], summaryPlan: plan, maxInputChars: 1000000 });
   onWarnings?.(base.warnings || []);
   let sourceContent = '';
   let responseSummaries = [];
@@ -53,7 +56,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
     if (prior) {
       rounds++;
       onPhase?.('已生成 ' + size + '/' + target + unit + '，正在自动补写（' + rounds + '）…');
-      messages.push({ role: 'assistant', content: prior }, { role: 'user', content: '本节目前 ' + size + unit + '，未达到 ' + target + unit + '。请自然补充至少 ' + (target - size + (mode === 'phone' ? 0 : 50)) + ' ' + unit + (mode === 'phone' ? '消息。保持本节原有会话和发言者身份，先重申 [私聊] 或 [群聊|原群名]；群成员用 成员:原姓名。我方仍用 user。仅输出新增消息及标记，放在 <小手机>...</小手机> 内，不重复已有消息。' : mode === 'mixed' ? '内容。只输出接在末尾的新内容，可继续用正文、<小手机> 或 <瞬息-html>，但不要重复上文，不要重新开头；不输出标题、说明、结束语或代码围栏。' : '，延展情节或细节。只输出接在末尾的新正文，不重复上文，不输出标题、说明或结束语。') });
+      messages.push({ role: 'assistant', content: dpShown(prior) }, { role: 'user', content: '本节目前 ' + size + unit + '，未达到 ' + target + unit + '。请自然补充至少 ' + (target - size + (mode === 'phone' ? 0 : 50)) + ' ' + unit + (mode === 'phone' ? '消息。保持本节原有会话和发言者身份，先重申 [私聊] 或 [群聊|原群名]；群成员用 成员:原姓名。我方仍用 user。仅输出新增消息及标记，放在 <小手机>...</小手机> 内，不重复已有消息。' : mode === 'mixed' ? '内容。只输出接在末尾的新内容，可继续用正文、<小手机> 或 <瞬息-html>，但不要重复上文，不要重新开头；不输出标题、说明、结束语或代码围栏。' : '，延展情节或细节。只输出接在末尾的新正文，不重复上文，不输出标题、说明或结束语。') });
     } else onPhase?.(settings.stream === false ? '正在等待完整回复…' : '正在生成…');
     if (prior) messages.at(-1).content += summaryInstruction(plan);
     checkInput(messages);
@@ -65,7 +68,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
         streamed = part;
         onSource?.(sourceContent + (sourceContent ? '\n\n' : '') + (mode === 'phone' ? phoneSourceBlock(part) : part));
         const body = acceptTitle(extractTitle(splitSummaryReply(part, null, true).body, mode));
-        if (mode === 'prose' || mode === 'mixed') onChunk?.(prior ? prior + '\n\n' + body : body);
+        if (mode === 'prose' || mode === 'mixed') onChunk?.(dpShown(prior ? prior + '\n\n' + body : body));
         else if (!prior) onChunk?.(body);
       } });
       if (!String(rawPart || '').trim() || /^\s*<none>\s*$/i.test(rawPart)) throw Object.assign(new Error('API 返回空内容。'), { code: 'EMPTY_RESPONSE' });
@@ -85,7 +88,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
       // Keep a partial streamed prose (or mixed) response before asking for the missing tail.
       if ((mode === 'prose' || mode === 'mixed') && streamed.trim() && !/^\s*<none>\s*$/i.test(streamed)) {
         const part = acceptTitle(extractTitle(splitSummaryReply(streamed).body, mode)).trim();
-        if (part) { content = prior ? prior + '\n\n' + part : part; onChunk?.(content); }
+        if (part) { content = prior ? prior + '\n\n' + part : part; onChunk?.(dpShown(content)); }
       }
       if (plan && summaryStarted(streamed)) { responseSummaries = splitSummaryReply(streamed, plan).summaries; return metrics(); }
       if (++failures > 2) throw error;
@@ -118,7 +121,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
       content = part ? (prior ? prior + '\n\n' + part : part) : prior;
     }
     lastPart = body;
-    onChunk?.(content);
+    onChunk?.(dpShown(content));
     stagnant = contentLength(content, mode) <= size ? stagnant + 1 : 0;
     if (contentLength(content, mode) >= target) return metrics();
     if (stagnant >= 2) return metrics();

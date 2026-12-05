@@ -3,11 +3,12 @@ import { phoneAppearance as normalizePhoneAppearance } from './phone-appearance.
 import { normalizeStickers } from './phone-format.js';
 import { DEFAULT_STICKERS } from './default-stickers.js';
 import { normalizeRegexRules } from './preset-regex.js';
+import { normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
 import { captureReadingTheme, resolveTheme, resolveLegacyTheme, validateTheme, validReadingSize, BUILTIN_THEMES, THEME_ALIASES, RETIRED_THEME_IDS, TAVERN_THEME_IDS } from './themes.js';
 
 import { createId } from './id.js';
 
-export const VERSION = '1.3.40';
+export const VERSION = '1.4.0';
 export const normalizeMode = mode => ['prose', 'phone', 'html', 'mixed'].includes(mode) ? mode : 'prose';
 export const modeLabel = mode => ({ prose: '正文', phone: '小手机', html: 'HTML', mixed: '混合' }[mode] || '正文');
 export const SCHEMA = 1;
@@ -31,13 +32,13 @@ export function newStory({ title, prompt, mode, themeId, snapshot }) {
     themeId, snapshot: clone(snapshot), chapters: [], categoryIds: [], tags: [], saved: false,
     continuationDraft: '', continuationMode: mode === 'html' ? '' : normalizeMode(mode), summaries: [], createdAt: Date.now(), updatedAt: Date.now() };
 }
-export function appendChapter(story, { content, instruction = '', complete = true, mode = story.mode, themeId = story.themeId, readingTheme = null, readingFontSize, phoneAppearance, stickerSnapshot = [], wordCount = 0, targetWords = 0, messageCount = 0, targetMessages = 0, sourceContent = '', readingRegex = [] }) {
+export function appendChapter(story, { content, instruction = '', complete = true, mode = story.mode, themeId = story.themeId, readingTheme = null, readingFontSize, phoneAppearance, stickerSnapshot = [], wordCount = 0, targetWords = 0, messageCount = 0, targetMessages = 0, sourceContent = '', readingRegex = [], rdpc = null }) {
   if (!text(content).trim() && !text(sourceContent).trim()) throw new Error('没有可保存的生成内容。');
   if ((story.mode === 'html' || mode === 'html') && (story.mode !== 'html' || mode !== 'html' || story.chapters.length)) throw new Error('HTML 作品独立保存，不支持续写或混合章节。');
   const last = story.chapters.at(-1);
   if (last && !last.complete) throw new Error('请先整理未完成的最后一节，再继续续写。');
   const phoneLike = mode === 'phone' || mode === 'mixed';
-  story.chapters.push({ id: id(), content: text(content), sourceContent: text(sourceContent), readingRegex: normalizeRegexRules(readingRegex), stickerSnapshot: normalizeStickers(stickerSnapshot), instruction: text(instruction), complete, mode, themeId, readingTheme: mode !== 'html' && readingTheme ? captureReadingTheme(readingTheme, mode) : null, ...(phoneLike && phoneAppearance !== undefined ? { phoneAppearance: normalizePhoneAppearance(phoneAppearance) } : {}), wordCount, targetWords, messageCount, targetMessages, createdAt: Date.now() });
+  story.chapters.push({ id: id(), content: text(content), sourceContent: text(sourceContent), readingRegex: normalizeRegexRules(readingRegex), stickerSnapshot: normalizeStickers(stickerSnapshot), instruction: text(instruction), complete, mode, themeId, readingTheme: mode !== 'html' && readingTheme ? captureReadingTheme(readingTheme, mode) : null, ...(phoneLike && phoneAppearance !== undefined ? { phoneAppearance: normalizePhoneAppearance(phoneAppearance) } : {}), ...(rdpc && normalizeDuanpingStored(rdpc) ? { rdpc: normalizeDuanpingStored(rdpc) } : {}), wordCount, targetWords, messageCount, targetMessages, createdAt: Date.now() });
   story.continuationMode = mode === 'html' ? '' : mode;
   if (mode !== 'html' && validReadingSize(readingFontSize)) story.chapters.at(-1).readingFontSize = readingFontSize;
   story.updatedAt = Date.now();
@@ -95,6 +96,8 @@ export function normalizeState(raw) {
   if (Object.hasOwn(s, 'useLastStoryCategories')) state.settings.useLastStoryCategories = s.useLastStoryCategories === true;
   if (Object.hasOwn(s, 'lastStoryCategoryIds')) state.settings.lastStoryCategoryIds = strings(s.lastStoryCategoryIds);
   if (Object.hasOwn(s, 'readMemoryExtensions')) state.settings.readMemoryExtensions = s.readMemoryExtensions === true;
+  if (Object.hasOwn(s, 'duanpingEnabled')) state.settings.duanpingEnabled = s.duanpingEnabled === true;
+  if (Object.hasOwn(s, 'duanpingPrefs')) state.settings.duanpingPrefs = normalizeDuanpingPrefs(s.duanpingPrefs);
   // Optional on legacy states: adding defaults would invalidate old sync snapshots.
   if (Object.hasOwn(s, 'phoneAppearance')) state.settings.phoneAppearance = normalizePhoneAppearance(s.phoneAppearance);
   // 外观跟随酒馆：缺省视为开启字体跟随、关闭背景图跟随，保持旧资料校验和不被改动。
@@ -172,6 +175,7 @@ export function normalizeState(raw) {
   state.stories = list(raw.stories ?? [], 10000, '番外').map(s => {
     const key = safeId(s.id); assert(!storyIds.has(key), '番外标识重复。'); storyIds.add(key);
     const chapters = list(s.chapters, 2000, '章节').map(c => ({ id: safeId(c.id), content: text(c.content), sourceContent: text(c.sourceContent), readingRegex: normalizeRegexRules(c.readingRegex), stickerSnapshot: normalizeStickers(c.stickerSnapshot), instruction: text(c.instruction), complete: c.complete !== false,
+      ...(c.rdpc && normalizeDuanpingStored(c.rdpc) ? { rdpc: normalizeDuanpingStored(c.rdpc) } : {}),
       ...(Object.hasOwn(c, 'phoneAppearance') ? { phoneAppearance: normalizePhoneAppearance(c.phoneAppearance) } : {}),
       ...(normalizeMode(c.mode || s.mode) !== 'html' && validReadingSize(c.readingFontSize) ? { readingFontSize: c.readingFontSize } : {}),
       mode: normalizeMode(c.mode || s.mode), themeId: text(c.themeId || s.themeId, 100), wordCount: Number(c.wordCount) || 0, targetWords: Number(c.targetWords) || 0,

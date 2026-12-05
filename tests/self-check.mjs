@@ -276,5 +276,61 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[分支] 分完落到生成页并展开续写', app.includes("tab = 'generate'; continuationOpen = true;") && app.includes('fork.saved = true'));
 }
 
+// ---------- K. 1.4.0 晋江段评 ----------
+{
+  const { duanpingSplitAuxiliary, duanpingParsePayload, duanpingPromptFor, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored, duanpingClient } = await import(src('duanping.js'));
+  const withBlock = duanpingSplitAuxiliary('第一段。\n\n第二段。\n<!-- <rdpc-data>{"paragraphs":[]}</rdpc-data> -->');
+  check('[段评] 拆块保正文', withBlock.body.trim() === '第一段。\n\n第二段。' && withBlock.found && withBlock.complete);
+  const quoted = duanpingSplitAuxiliary('正文。\n<rdpc-data>{"a":"含 </rdpc-data> 的字符串"}</rdpc-data>');
+  check('[段评] 引号内闭标签不截断', quoted.payload === '{"a":"含 </rdpc-data> 的字符串"}' && quoted.complete);
+  const broken = duanpingSplitAuxiliary('正文。\n<rdpc-data>{"paragraphs":[');
+  check('[段评] 未闭合按 incomplete 截尾', broken.body.trim() === '正文。' && broken.incomplete && !broken.complete);
+  const payload = JSON.stringify({ paragraphs: [
+    { quote: '他嘴硬说不在意。', occurrence: 1, heat: 30, comments: Array.from({ length: 6 }, (_, i) => ({ name: '读者' + i, text: '评论' + i, likes: i * 3, downvotes: 0, replies: [{ name: '某人', text: '接话', likes: 1 }] })) },
+    { quote: '他嘴硬说不在意。', occurrence: 1, heat: 5, comments: [{ name: '路过的读者1', text: '重复锚点', likes: 0 }] },
+  ] });
+  const parsed = duanpingParsePayload(payload, { pointRange: { min: 1, max: 1 }, commentRange: { min: 1, max: 3 } });
+  check('[段评] 点数与条数上限生效', parsed.length === 1 && parsed[0].comments.length === 3);
+  check('[段评] 主评按点赞降序（截断先于排序，与 Rainday 一致）', parsed[0].comments.map(c => c.likes).join(',') === '6,3,0');
+  check('[段评] 回复不超三条且热度不低于条数', parsed[0].comments.every(c => c.replies.length <= 3) && parsed[0].heat >= parsed[0].comments.length);
+  check('[段评] 编号式读者名被兜底替换', parsed[0].comments.every(c => !/^路过的读者\d/.test(c.name)));
+  check('[段评] 重复锚点被丢弃', duanpingParsePayload(payload, null).length === 1);
+  const prompt = duanpingPromptFor({ pointRange: { min: 4, max: 7 }, commentRange: { min: 2, max: 5 } });
+  check('[段评] 提示词含数量范围与协议头', prompt.includes('每楼段评点数：4–7处') && prompt.includes('[RDPC_OUTPUT_V120]') && prompt.includes('replies不计入主评条数'));
+  const previous = { paragraphs: [{ id: 'q-1', text: '甲。', quote: '甲。', occurrence: null, heat: 9, comments: [{ id: 'reader-1', name: '我', text: '我发的', likes: 2, downvotes: 0, liked: true, disliked: false, vote: 1, own: true }] }] };
+  const regenerated = duanpingParsePayload(JSON.stringify({ paragraphs: [{ quote: '甲。', heat: 1, comments: [{ name: '新读者', text: '新评论', likes: 0 }] }] }), null);
+  const kept = duanpingKeepOwn(regenerated, previous);
+  check('[段评] 重生成保留己评与投票', kept[0].comments.some(c => c.own && c.text === '我发的' && c.liked) && kept[0].heat >= 2);
+  const prefs = normalizeDuanpingPrefs({ theme: 'glass', pointRange: { min: 9, max: 2 }, markerScale: 200, panelScale: 999, customColors: { paper: '#FFF' }, glassBlur: '30' });
+  check('[段评] 偏好钳制且玻璃联动开启', prefs.theme === 'glass' && prefs.glassEnabled === true && prefs.pointRange.min === 3 && prefs.markerScale === 75 && prefs.panelScale === 140 && prefs.glassBlur === 30);
+  check('[段评] 非法自定义色回落默认', prefs.customColors.paper === '#ffffff' && prefs.customColors.reply === '#ebebeb');
+  const stored = normalizeDuanpingStored({ paragraphs: [{ id: 'q-1', quote: '甲。', heat: 12, comments: [{ id: 'c-1', name: '某', text: '评', likes: 5, liked: true, replies: [{ text: '复', disliked: true }] }] }] });
+  check('[段评] 存储投票标记归一', stored.paragraphs[0].comments[0].liked === true && stored.paragraphs[0].comments[0].vote === 1 && stored.paragraphs[0].comments[0].replies[0].vote === -1);
+  check('[段评] 空记录返回 null', normalizeDuanpingStored({ paragraphs: [] }) === null);
+  const clientSource = duanpingClient.toString();
+  check('[段评] 客户端不引用模块作用域助手', !/\b(dpNormal|dpShortText|dpClamp|dpHexColor|dpCountRange|dpHash|DUANPING_DEFAULTS|DUANPING_THEMES|COUNT_MAX|AUX_PATTERN)\b/.test(clientSource));
+}
+{
+  const { newStory, appendChapter, normalizeState } = await import(src('model.js'));
+  const story = newStory({ title: 't', prompt: 'p', mode: 'prose', themeId: 'x', snapshot: { character: { name: '甲' } } });
+  appendChapter(story, { content: '甲。', complete: true, rdpc: { version: 1, paragraphs: [{ id: 'q-1', quote: '甲。', heat: 3, comments: [{ id: 'c-1', name: '某', text: '评', likes: 1, liked: true }] }] } });
+  appendChapter(story, { content: '乙。', complete: true });
+  check('[段评] appendChapter 只挂给带数据的节', Boolean(story.chapters[0].rdpc) && !Object.hasOwn(story.chapters[1], 'rdpc'));
+  const round = normalizeState({ schemaVersion: 1, settings: { duanpingEnabled: true, duanpingPrefs: { theme: 'night' } }, stories: [story] });
+  check('[段评] normalizeState 往返保留数据与开关', round.settings.duanpingEnabled === true && round.settings.duanpingPrefs.theme === 'night' && round.stories[0].chapters[0].rdpc.paragraphs[0].comments[0].liked === true);
+  const legacy = normalizeState({ schemaVersion: 1, settings: {}, stories: [] });
+  check('[段评] 旧资料不新增键保持校验形状', !Object.hasOwn(legacy.settings, 'duanpingEnabled') && !Object.hasOwn(legacy.settings, 'duanpingPrefs'));
+}
+{
+  const gen = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
+  check('[段评] 生成拼入提示词且历史清洗', gen.includes("instruction: [instruction, duanping].filter(Boolean).join('\\n\\n')") && gen.includes('dpShown(prior)'));
+  const reader = readFileSync(resolve(import.meta.dirname, '../src/reader.js'), 'utf8');
+  check('[段评] 阅读文档注入客户端与非卡片也带 nonce', reader.includes('duanpingClient.toString()') && reader.includes('cards || duanping'));
+  const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
+  check('[段评] 设置开关与结果拆块接线', app.includes("update('duanpingEnabled'") && app.includes('duanpingSplitAuxiliary(result.content)') && app.includes('duanpingKeepOwn(records, unfinished.rdpc)'));
+  check('[段评] 消息桥按 token+章节双绑定校验', app.includes("data.type === 'shunxi-rdpc'") || app.includes("data.action === 'record'"));
+  check('[段评] 仅正文与混合模式启用', app.includes("settings.duanpingEnabled === true && (mode === 'prose' || mode === 'mixed')"));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

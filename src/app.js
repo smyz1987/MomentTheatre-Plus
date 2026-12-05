@@ -19,6 +19,7 @@ import { readerToken } from './regex-card.js';
 import { syncCharacterBooks } from './character-sources.js';
 import { ReaderAssets } from './reader-assets.js';
 import { defaultRegexSelection, selectedRegexRules, transformProse } from './preset-regex.js';
+import { duanpingPromptFor, duanpingSplitAuxiliary, duanpingParsePayload, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
 import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
@@ -119,9 +120,39 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   // 美化页预览在面板关闭时释放（清掉 srcdoc），下次打开再重建，避免预览 iframe 常驻占内存。
   let restorePreviews = null;
   const finishedSound = completionSound();
-  const readingWarnings = new Set(), readerTokens = new WeakMap();
-  const onReaderMessage = event => {
+  const readingWarnings = new Set(), readerTokens = new WeakMap(), readerStories = new WeakMap();
+  const onReaderMessage = async event => {
     const data = event.data;
+    if (data?.type === 'shunxi-rdpc') {
+      const frame = [...shadow.querySelectorAll('iframe.prose-frame')].find(f => f.contentWindow === event.source);
+      if (!frame || readerTokens.get(frame) !== data.token) return;
+      const reply = ok => { try { frame.contentWindow.postMessage({ type: 'shunxi-rdpc-ack', token: data.token, id: String(data.id || ''), ok: Boolean(ok) }, '*'); } catch { /* 阅读页已关闭 */ } };
+      try {
+        const bound = readerStories.get(frame);
+        if (!bound || bound.storyId !== data.storyId || bound.chapterId !== data.chapterId) throw new Error('阅读页与段评记录已不同步。');
+        const story = state.stories.find(s => s.id === data.storyId);
+        const chapter = story?.chapters.find(c => c.id === data.chapterId);
+        if (!chapter) throw new Error('番外章节已不存在。');
+        if (data.action === 'record') {
+          const clean = normalizeDuanpingStored({ paragraphs: [data.paragraph] })?.paragraphs?.[0];
+          const list = Array.isArray(chapter.rdpc?.paragraphs) ? chapter.rdpc.paragraphs : [];
+          const index = list.findIndex(item => item.id === clean?.id);
+          if (!clean || index < 0) throw new Error('段评记录已变化。');
+          list[index] = clean;
+          story.updatedAt = Date.now();
+          await persist();
+        } else if (data.action === 'prefs') {
+          const merged = clone(state.settings.duanpingPrefs || {});
+          for (const [key, value] of Object.entries(data.patch && typeof data.patch === 'object' ? data.patch : {})) {
+            merged[key] = value && typeof value === 'object' && !Array.isArray(value) && merged[key] && typeof merged[key] === 'object' ? { ...merged[key], ...value } : value;
+          }
+          state.settings.duanpingPrefs = normalizeDuanpingPrefs(merged);
+          scheduleSave();
+        } else throw new Error('未知的段评请求。');
+        reply(true);
+      } catch (error) { report(error, '段评保存'); reply(false); }
+      return;
+    }
     if (!data || data.type !== 'shunxi-reader-error' || typeof data.error !== 'string') return;
     const frame = [...shadow.querySelectorAll('iframe.prose-frame')].find(frame => frame.contentWindow === event.source);
     if (!frame || !readerTokens.get(frame) || readerTokens.get(frame) !== data.token) return;
@@ -388,12 +419,15 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     }
     const themeForChapter = ch => previewThemeId ? resolveTheme(state, ch.mode || story.mode, previewThemeId) : resolveChapterTheme(state, story, ch);
     const issues = [];
+    const dpChapter = index !== null && state.settings.duanpingEnabled === true && ['prose', 'mixed'].includes(mode) ? story.chapters[index] : null;
+    const duanpingData = dpChapter?.rdpc?.paragraphs?.length ? { paragraphs: dpChapter.rdpc.paragraphs, prefs: normalizeDuanpingPrefs(state.settings.duanpingPrefs), storyId: story.id, chapterId: dpChapter.id } : null;
     const html = renderReader(story, themeForChapter(story.chapters[index ?? 0] || {}), index, themeForChapter, warnings => {
       for (const warning of warnings) if (!readingWarnings.has(warning)) { readingWarnings.add(warning); report(new Error(warning), '正文正则'); }
-    }, { emptyNotice: false, onEmpty: (issue, number) => issues.push({ ...issue, chapter: number }), followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), ...phoneRenderOptions(story) });
+    }, { emptyNotice: false, onEmpty: (issue, number) => issues.push({ ...issue, chapter: number }), followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), duanping: duanpingData, ...phoneRenderOptions(story) });
     const token = readerToken(html);
     const frame = el('iframe', { class: `reader-frame ${mode === 'phone' ? 'phone-frame' : 'prose-frame'}${mode === 'mixed' ? ' mixed-frame' : ''}`, title: story.title + '阅读区', sandbox: token ? 'allow-scripts allow-same-origin' : '', referrerpolicy: 'no-referrer' });
     if (token) readerTokens.set(frame, token);
+    if (duanpingData) readerStories.set(frame, { storyId: story.id, chapterId: dpChapter.id });
     // This outer document contains only sanitized markup and our nonce-protected
     // bridge. Keeping its origin avoids Chromium nested opaque-frame blanking.
     // Every rule script remains in a separate allow-scripts-only opaque card.
@@ -575,6 +609,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       if (readingTheme && !preview) readerAssets.prepare(renderReader(sampleStory(mode), readingTheme, 0)).catch(() => {});
       const snapshot = previousStory?.snapshot ? { ...previousStory.snapshot, ...operationPreset } : await host.snapshot(settings, operationPreset);
       generation.readingRegex = unfinished?.readingRegex || [];
+      const duanpingOn = settings.duanpingEnabled === true && (mode === 'prose' || mode === 'mixed') && !preview;
+      const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
       if ((mode === 'prose' || mode === 'html' || mode === 'mixed') && !unfinished) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
@@ -596,7 +632,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       await persist();
       render();
       generation.stage = '生成';
-      const result = await generateChapter({ host, settings, snapshot, story: referenceStory, initialContent: unfinished?.content || '', manualTopUp: toppingUp, prompt, mode, instruction: generation.instruction, signal: controller.signal, onPhase, onSource: source => { const initial = unfinished?.sourceContent || unfinished?.content; generation.sourceContent = [initial ? mode === 'phone' ? phoneSourceBlock(initial) : initial : '', source].filter(Boolean).join('\n\n'); }, onWarnings: warnings => { for (const warning of warnings) if (mode === 'phone' && /^(本次有|本次回复)/.test(warning) && !generation.warnings?.has(warning)) { (generation.warnings ||= new Set()).add(warning); report(new Error(warning), '消息整理'); } }, onTitle: title => { if (needsTitle) { generation.story.title = title; scheduleSave(); } }, onChunk: content => {
+      const result = await generateChapter({ host, settings, snapshot, story: referenceStory, initialContent: unfinished?.content || '', manualTopUp: toppingUp, prompt, mode, instruction: generation.instruction, duanping: duanpingOn ? duanpingPromptFor(duanpingPrefs) : '', signal: controller.signal, onPhase, onSource: source => { const initial = unfinished?.sourceContent || unfinished?.content; generation.sourceContent = [initial ? mode === 'phone' ? phoneSourceBlock(initial) : initial : '', source].filter(Boolean).join('\n\n'); }, onWarnings: warnings => { for (const warning of warnings) if (mode === 'phone' && /^(本次有|本次回复)/.test(warning) && !generation.warnings?.has(warning)) { (generation.warnings ||= new Set()).add(warning); report(new Error(warning), '消息整理'); } }, onTitle: title => { if (needsTitle) { generation.story.title = title; scheduleSave(); } }, onChunk: content => {
         generation.partial = content;
         if (generation.stream) {
           generation.visiblePartial = mode === 'prose' ? transformProse(content, generation.readingRegex, snapshot).parts.map(p => p.html ? p.text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, '') : p.text).join('') : mode === 'phone' ? serializePhone(parsePhoneReport(content, { character: snapshot.character?.name, persona: snapshot.persona?.name }).messages) : mode === 'mixed' ? transformProse(stripMixedForHistory(content), generation.readingRegex, snapshot).parts.map(p => p.html ? p.text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, '') : p.text).join('') : cleanHtml(content, generation.readingRegex, snapshot);
@@ -605,7 +641,20 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         status.textContent = mode === 'phone' ? `${generation.stage}中 · 正在接收手机消息 · 可以收起窗口` : `${generation.stage}中 · 已收到 ${content.length} 字符 · 可以收起窗口`;
       } });
       if (controller.signal.aborted) throw new DOMException('已停止', 'AbortError');
-      if (unfinished) { Object.assign(unfinished, result, { sourceContent: generation.sourceContent || unfinished.sourceContent }); invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); }
+      if (duanpingOn) {
+        const aux = duanpingSplitAuxiliary(result.content);
+        result.content = aux.body;
+        if (result.sourceContent) result.sourceContent = duanpingSplitAuxiliary(result.sourceContent).body;
+        let records = null;
+        if (aux.payload) {
+          try { records = duanpingParsePayload(aux.payload, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
+        }
+        if (records && unfinished) records = duanpingKeepOwn(records, unfinished.rdpc);
+        if (records?.length) result.rdpc = { version: 1, paragraphs: records };
+        else if (aux.incomplete) notify('段评数据在正文结束前没有写完；正文已保留，可再续写一次补上。');
+        else if (!aux.found) notify('这次正文没有收到段评数据；正文已保留，下次生成会再次要求附带。');
+      }
+      if (unfinished) { Object.assign(unfinished, result, { sourceContent: generation.sourceContent ? (duanpingOn ? duanpingSplitAuxiliary(generation.sourceContent).body : generation.sourceContent) : unfinished.sourceContent }); invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); }
       else appendChapter(generation.story, { ...result, readingRegex: generation.readingRegex, instruction: generation.instruction, mode, phoneAppearance: appearance, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] });
       if (result.content.trim()) generation.story.summaries.push(...(result.summaries || []));
       generation.appended = true;
@@ -2034,7 +2083,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           sourceSelector('preset'), regexSelector(), regexSelector('character'), regexSelector('global'), sourceSelector('book')),
         el('div', { class: 'context-row' }, el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readContext, onChange: e => { update('readContext', e.target.checked); render(); } }), '读取正文上下文'),
           el('input', { type: 'number', min: 1, max: 200, value: s.contextCount, disabled: !s.readContext, 'aria-label': '读取最近消息数', onChange: e => { update('contextCount', Math.min(200, Math.max(1, Math.floor(Number(e.target.value)) || 10))); e.target.value = s.contextCount; } }), el('small', {}, '条')),
-        el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readMemoryExtensions === true, onChange: e => update('readMemoryExtensions', e.target.checked) }), '读取记忆扩展（Horae／柏宝书）')),
+        el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.readMemoryExtensions === true, onChange: e => update('readMemoryExtensions', e.target.checked) }), '读取记忆扩展（Horae／柏宝书）'),
+        el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.duanpingEnabled === true, onChange: e => update('duanpingEnabled', e.target.checked) }), '晋江段评')),
       el('section', { class: 'settings-group', 'data-tour': 'look' }, el('h2', {}, '外观'),
         el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.followFont !== false, onChange: e => { update('followFont', e.target.checked); render(); } }), '字体跟随酒馆'),
         el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.followBackground === true, onChange: e => { update('followBackground', e.target.checked); render(); } }), '背景沿用酒馆聊天背景'),
