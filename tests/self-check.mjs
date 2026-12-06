@@ -306,6 +306,8 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 重复锚点被丢弃', duanpingParsePayload(payload, null).length === 1);
   const prompt = duanpingPromptFor({ pointRange: { min: 4, max: 7 }, commentRange: { min: 2, max: 5 } });
   check('[段评] 提示词含数量范围与协议头', prompt.includes('每楼段评点数：4–7处') && prompt.includes('[RDPC_OUTPUT_V120]') && prompt.includes('replies不计入主评条数'));
+  const alone = duanpingPromptFor({ pointRange: { min: 3, max: 6 }, commentRange: { min: 2, max: 5 } }, true);
+  check('[段评] 补写版只索要数据块不再要正文', alone.includes('只为已给定正文补写数据块') && alone.includes('少于3处视为未完成') && !alone.includes('先按原有设定和用户要求完成正文') && !prompt.includes('视为未完成'));
   const previous = { paragraphs: [{ id: 'q-1', text: '甲。', quote: '甲。', occurrence: null, heat: 9, comments: [{ id: 'reader-1', name: '我', text: '我发的', likes: 2, downvotes: 0, liked: true, disliked: false, vote: 1, own: true }] }] };
   const regenerated = duanpingParsePayload(JSON.stringify({ paragraphs: [{ quote: '甲。', heat: 1, comments: [{ name: '新读者', text: '新评论', likes: 0 }] }] }), null);
   const kept = duanpingKeepOwn(regenerated, previous);
@@ -341,6 +343,9 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 保存成功后热度气泡立即刷新', dpSrc.includes("if (saved === false)") && /const saved = await saver\(\);[\s\S]{0,200}?mount\(\);/.test(dpSrc));
   check('[段评] 消息桥按 token+章节双绑定校验', app.includes("data.type === 'shunxi-rdpc'") || app.includes("data.action === 'record'"));
   check('[段评] 正文/混合/不限模式启用', app.includes("settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode)") && app.includes("['prose', 'mixed', 'any'].includes(mode) ? story.chapters[index]"));
+  check('[段评] 数据块不足时单独补要一次', app.includes('duanpingPromptFor(duanpingPrefs, true)') && app.includes('records.length < duanpingPrefs.pointRange.min'));
+  const gen2 = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
+  check('[段评] 补足轮重申末尾数据块', gen2.includes('覆盖本节全部已有正文') && gen2.includes('这不属于“结束语”'));
   const promptSrc = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');
   check('[段评] 首节请求也带本次要求', promptSrc.includes("现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}"));
 }

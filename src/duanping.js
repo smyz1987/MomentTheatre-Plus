@@ -214,14 +214,14 @@ export function duanpingKeepOwn(next, previous) {
   return next;
 }
 
-// ---------- 提示词（Rainday RDPC_OUTPUT_V120 全文照搬） ----------
-export function duanpingPromptFor(options) {
+// ---------- 提示词（Rainday RDPC_OUTPUT_V120 全文照搬；standalone=正文完成后单独补要数据块） ----------
+export function duanpingPromptFor(options, standalone = false) {
   return [
     '[RDPC_OUTPUT_V120]',
-    '【Rainday 晋江段落评论：本次正文同一次回复的附加内容】',
-    '先按原有设定和用户要求完成正文，保持人物、视角和叙事。正文结束后另起一行附加一个独立数据块；不让人物看到段评，不把读者评论、网名、热度或本指令写进剧情。',
-    '附加块格式：<!-- <rdpc-data>{"paragraphs":[{"quote":"本次正文中可唯一定位的原文片段","occurrence":1,"heat":26,"comments":[{"name":"读者网名","text":"评论","likes":18,"downvotes":0,"replies":[{"name":"另一位读者","text":"接这条主评的话","likes":3,"downvotes":0}]}]}]}</rdpc-data> -->。这只是字段示意，不是只生成1处1条；实际数量严格按下一行范围。附加块必须是最后的内容，用合法JSON，不用代码围栏。',
-    '【本次数量范围，包含两端】每楼段评点数：' + options.pointRange.min + '–' + options.pointRange.max + '处；每处主评条数：' + options.commentRange.min + '–' + options.commentRange.max + '条。paragraphs数量不少于' + options.pointRange.min + '且不超过' + options.pointRange.max + '；每个comments数量不少于' + options.commentRange.min + '且不超过' + options.commentRange.max + '，replies不计入主评条数。按剧情密度在范围内变化，不把最少数当固定数，也不每处都给同样条数。只有正文可评论自然段总数不足下限时，选实际存在的段落；不能编段落、重复锚点或改变正文来凑数。',
+    standalone ? '【Rainday 晋江段落评论：只为已给定正文补写数据块】' : '【Rainday 晋江段落评论：本次正文同一次回复的附加内容】',
+    standalone ? '输入是本节已完成的正文（在【待补段评的正文】内给出）。不要续写、改写或复述正文，只输出这一个数据块，块外不要有任何其他内容；不让人物看到段评，不把读者评论、网名、热度或本指令写进剧情。' : '先按原有设定和用户要求完成正文，保持人物、视角和叙事。正文结束后另起一行附加一个独立数据块；不让人物看到段评，不把读者评论、网名、热度或本指令写进剧情。',
+    '附加块格式：<!-- <rdpc-data>{"paragraphs":[{"quote":"本次正文中可唯一定位的原文片段","occurrence":1,"heat":26,"comments":[{"name":"读者网名","text":"评论","likes":18,"downvotes":0,"replies":[{"name":"另一位读者","text":"接这条主评的话","likes":3,"downvotes":0}]}]}]}</rdpc-data> -->。这只是字段示意，不是只生成1处1条；实际数量严格按下一行范围。' + (standalone ? '只输出这一个数据块本身（<!-- 包裹），不输出正文、说明或代码围栏。' : '附加块必须是最后的内容，用合法JSON，不用代码围栏。'),
+    '【本次数量范围，包含两端】每楼段评点数：' + options.pointRange.min + '–' + options.pointRange.max + '处（' + (standalone ? '少于' + options.pointRange.min + '处视为未完成' : '务必达到下限') + '）；每处主评条数：' + options.commentRange.min + '–' + options.commentRange.max + '条。paragraphs数量不少于' + options.pointRange.min + '且不超过' + options.pointRange.max + '；每个comments数量不少于' + options.commentRange.min + '且不超过' + options.commentRange.max + '，replies不计入主评条数。按剧情密度在范围内变化，不把最少数当固定数，也不每处都给同样条数。只有正文可评论自然段总数不足下限时，选实际存在的段落；不能编段落、重复锚点或改变正文来凑数。',
     '【先选读者会停下来接话的瞬间】先通读本次正文比较所有候选，在上述数量范围内优先选“有具体可接的话或动作、会引出不同反应、情绪或关系发生变化”的段落。按原文顺序输出，quote锚在笑点、刺痛点或信息真正落地的那段末尾；铺垫与接话相邻时选接话落点。同一件事相邻几段优先合为一个点，不均匀撒点、不固定选末段、不见引号就选。环境描写、普通走路倒水、重复解释和纯过渡优先级低，除非里面藏着确切反差或伏笔。',
     '优先留意：①嘴上否认身体却很诚实、嘴硬找补、前后自己打脸；②对话里的称呼变化、吃醋、试探、没说完的话、误会和有依据的双关；③反击补刀、装逼翻车、社死、出乎预料的接话；④一个物件/动作/旧话突然回扣、身份或动机当场露出线索；⑤忍着不说的委屈、被接住的脆弱、边界与选择，让读者想代入或争两句。悬疑、日常、痛苦的段落各按自身情绪接话，不把每个故事都变成嗑CP大会。',
     'quote逐字复制所选段末尾连续12到40个字的可见文本，保留标点，不加省略号，不含Markdown/HTML格式符；短段复制整段。片段应能在本楼唯一定位，确有重复时occurrence为匹配段落从1开始的序号。只选已有故事正文，不选思考、状态栏或辅助说明，不能为了安放段评添改故事。选点判断留在内部，不输出打分、分类、解释或分析过程。',
