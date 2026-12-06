@@ -58,7 +58,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
       onPhase?.('已生成 ' + size + '/' + target + unit + '，正在自动补写（' + rounds + '）…');
       messages.push({ role: 'assistant', content: dpShown(prior) }, { role: 'user', content: '本节目前 ' + size + unit + '，未达到 ' + target + unit + '。请自然补充至少 ' + (target - size + (mode === 'phone' ? 0 : 50)) + ' ' + unit + (mode === 'phone' ? '消息。保持本节原有会话和发言者身份，先重申 [私聊] 或 [群聊|原群名]；群成员用 成员:原姓名。我方仍用 user。仅输出新增消息及标记，放在 <小手机>...</小手机> 内，不重复已有消息。' : mode === 'mixed' ? '内容。只输出接在末尾的新内容，可继续用正文、<小手机> 或 <瞬息-html>，但不要重复上文，不要重新开头；不输出标题、说明、结束语或代码围栏。' : '，延展情节或细节。只输出接在末尾的新正文，不重复上文，不输出标题、说明或结束语。') });
     } else onPhase?.(settings.stream === false ? '正在等待完整回复…' : '正在生成…');
-    if (prior && duanping) messages.at(-1).content += ' 本节全部落笔后，最终输出的末尾仍必须附上覆盖本节全部已有正文（含此前已写部分）的 <rdpc-data> 数据块，这不属于“结束语”。';
+    if (prior && duanping) messages.at(-1).content += ' 继续遵守段评规则：新写的每个入选段落之后，立刻另起一行附上该段自己的 <rdpc-data> 数据块，不要攒到结尾统一补。';
     if (prior) messages.at(-1).content += summaryInstruction(plan);
     checkInput(messages);
     let streamed = '', rawPart;

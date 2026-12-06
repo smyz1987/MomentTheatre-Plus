@@ -649,26 +649,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         if (aux.payloads.length) {
           try { records = duanpingMergeRecords(aux.payloads, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
         }
-        let topUpTried = false;
-        // 正文太长时数据块最容易丢：少于设定点数就单独补要一次，只回一个块，不再整篇重写。
-        if (records.length < duanpingPrefs.pointRange.min && result.content.trim()) {
-          topUpTried = true;
-          status.textContent = '段评数据不足，正在单独补写…';
-          try {
-            const dpMessages = [
-              { role: 'system', content: '你只负责为给定的番外正文补写晋江段落评论数据块，不续写正文。' },
-              { role: 'user', content: '【待补段评的正文】\n' + result.content + '\n\n' + duanpingPromptFor(duanpingPrefs, true) },
-            ];
-            const raw = await host.generate({ messages: dpMessages, settings, snapshot, signal: controller.signal });
-            records = duanpingMergeRecords([...aux.payloads, ...duanpingSplitAuxiliary(raw).payloads], duanpingPrefs);
-          } catch (error) {
-            if (controller.signal.aborted) throw error;
-            report(error, '段评补写');
-          }
-        }
         if (records.length && unfinished) records = duanpingKeepOwn(records, unfinished.rdpc);
         if (records.length) result.rdpc = { version: 1, paragraphs: records };
-        else if (topUpTried) notify('单独补要段评也没能拿回数据块；正文已保留，可再续写触发下一次补要。');
         else if (aux.incomplete) notify('段评数据在正文结束前没有写完；正文已保留，可再续写一次补上。');
         else if (!aux.found) notify('这次正文没有收到段评数据；正文已保留，下次生成会再次要求附带。');
       }
