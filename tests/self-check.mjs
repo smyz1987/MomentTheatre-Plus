@@ -345,6 +345,8 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 不再单独补要（零额外调用）', !app.includes('待补段评的正文') && app.includes('duanpingMergeRecords(aux.payloads'));
   const gen2 = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
   check('[段评] 补足轮重申随段附加', gen2.includes('每个入选段落之后') && gen2.includes('不要攒到结尾统一补'));
+  check('[段评] 字数判定不吃未闭合数据块', gen.includes("const counted = value => contentLength(dpShown(value), mode)") && gen.includes('const prior = content, size = prior ? counted(prior) : 0'));
+  check('[段评] 不限模式流式与容错同正文', gen.includes("if (mode !== 'phone') onChunk?.(dpShown(") && gen.includes("if (mode !== 'phone' && streamed.trim()"));
   const promptSrc = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');
   check('[段评] 首节请求也带本次要求', promptSrc.includes("现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}"));
 }

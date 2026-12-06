@@ -517,13 +517,23 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           saveEdit.textContent = '保存中…';
           try {
           if (!editText.trim()) throw new Error('章节内容不能为空。');
-          const editedBody = story.mode === 'html' ? editText : splitSummaryReply(editText).body;
+          let editedBody = story.mode === 'html' ? editText : splitSummaryReply(editText).body;
+          // 编辑器里粘入的内容可能自带 <rdpc-data> 块：开段评时同样剥离入库，并保留“我”的旧评论。
+          let editedRdpc = null;
+          if (!phoneChapter && story.mode !== 'html' && state.settings.duanpingEnabled === true) {
+            const dpAux = duanpingSplitAuxiliary(editedBody);
+            if (dpAux.payloads.length) {
+              let recs = [];
+              try { recs = duanpingMergeRecords(dpAux.payloads, normalizeDuanpingPrefs(state.settings.duanpingPrefs)); } catch (error) { report(error, '段评解析'); }
+              if (recs.length) { recs = duanpingKeepOwn(recs, story.chapters[chapterIndex].rdpc); editedRdpc = { version: 1, paragraphs: recs }; editedBody = dpAux.body; }
+            }
+          }
           if (!editedBody.trim()) throw new Error('章节正文不能为空；摘要不能代替正文。');
           if (story.mode === 'html') { await captureLegacyHtmlFilters(story); if (complete.checked && htmlIssue(editText)) throw new Error(htmlIssue(editText)); story.chapters[chapterIndex].sourceContent=editText; }
           const phoneEdit = phoneChapter ? savePhoneEdit(story.chapters[chapterIndex], editText, state.settings.stickers, { character: story.snapshot?.character?.name, persona: story.snapshot?.persona?.name }) : null;
           if (!phoneChapter && story.mode !== 'html') story.chapters[chapterIndex].sourceContent = editedBody !== editText ? editText : '';
           const size = complete.checked ? phoneEdit ? phoneEdit.messages.length : contentLength(editedBody, story.chapters[chapterIndex].mode || story.mode) : 0;
-          if (!phoneChapter) story.title = titleInput.value.trim() || story.title; story.chapters[chapterIndex].content = story.mode==='html' ? cleanHtml(editText)||editText : editedBody; story.chapters[chapterIndex].complete = complete.checked;
+          if (!phoneChapter) story.title = titleInput.value.trim() || story.title; story.chapters[chapterIndex].content = story.mode==='html' ? cleanHtml(editText)||editText : editedBody; if (editedRdpc) story.chapters[chapterIndex].rdpc = editedRdpc; story.chapters[chapterIndex].complete = complete.checked;
           story.chapters[chapterIndex][(story.chapters[chapterIndex].mode || story.mode) === 'phone' ? 'messageCount' : 'wordCount'] = size;
           invalidateSummaries(story, chapterIndex);
           story.updatedAt = Date.now(); await persist({ editorDraft: null }); editing = false; render(); notify(story.mode === 'html' ? 'HTML 编辑已保存。' : '编辑已保存，后续续写会使用修改后的内容。');
@@ -611,16 +621,16 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       generation.readingRegex = unfinished?.readingRegex || [];
       const duanpingOn = settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode) && !preview;
       const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
-      if ((mode === 'prose' || mode === 'html' || mode === 'mixed') && !unfinished) {
+      if ((mode === 'prose' || mode === 'html' || mode === 'mixed' || mode === 'any') && !unfinished) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
-        if ((mode === 'prose' || mode === 'mixed') && snapshot.characterKey) generation.readingRegex.push(...selectedRegexRules({ key:snapshot.characterKey, rules:snapshot.characterRegex || [] }, settings, 'regexCharacters')); 
+        if ((mode !== 'phone' && mode !== 'html') && snapshot.characterKey) generation.readingRegex.push(...selectedRegexRules({ key:snapshot.characterKey, rules:snapshot.characterRegex || [] }, settings, 'regexCharacters')); 
         // 全局正则排在预设、角色之后：与阅读页里“先专属后通用”的直觉一致。
         try { generation.readingRegex.push(...selectedRegexRules(host.globalRegexDetail(), settings, 'regexGlobals')); }
         catch (error) { report(error, '读取全局正则'); }
       }
       if (mode === 'html') { generation.readingRegex = htmlFilterRules(generation.readingRegex); }
-      const needsTitle = mode !== 'phone' && (previousStory?.title === '未命名番外' || !(previousStory?.chapters || []).some(ch => ['prose', 'mixed'].includes(ch.mode || previousStory.mode))); 
+      const needsTitle = mode !== 'phone' && (previousStory?.title === '未命名番外' || !(previousStory?.chapters || []).some(ch => ['prose', 'mixed', 'any'].includes(ch.mode || previousStory.mode))); 
       if (unfinished?.readingTheme) settings.phoneTheme = unfinished.readingTheme.id;
       if (controller.signal.aborted) throw new DOMException('已停止', 'AbortError');
       const onPhase = message => { generation.stage = message.includes('总结') ? '剧情总结' : message.includes('补') ? '自动补写' : '生成'; status.textContent = message; };
@@ -655,7 +665,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         else if (!aux.found) notify('这次正文没有收到段评数据；正文已保留，下次生成会再次要求附带。');
       }
       if (unfinished) { Object.assign(unfinished, result, { sourceContent: generation.sourceContent ? (duanpingOn ? duanpingSplitAuxiliary(generation.sourceContent).body : generation.sourceContent) : unfinished.sourceContent }); invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); }
-      else appendChapter(generation.story, { ...result, readingRegex: generation.readingRegex, instruction: generation.instruction, mode, phoneAppearance: appearance, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] });
+      else appendChapter(generation.story, { ...result, readingRegex: generation.readingRegex, instruction: generation.instruction, mode, phoneAppearance: appearance, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[((mode === 'mixed' || mode === 'any') ? 'prose' : mode) + 'FontSize'] });
       if (result.content.trim()) generation.story.summaries.push(...(result.summaries || []));
       generation.appended = true;
       if (result.title && needsTitle) generation.story.title = result.title;
@@ -689,7 +699,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           try { recs = duanpingMergeRecords(aux.payloads, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
           if (recs.length) retainedRdpc = { version: 1, paragraphs: recs };
         }
-        try { if (unfinished) { unfinished.content = retainedContent; if (retainedRdpc) unfinished.rdpc = retainedRdpc; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, rdpc: retainedRdpc, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: ['prose', 'mixed'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
+        try { if (unfinished) { unfinished.content = retainedContent; if (retainedRdpc) unfinished.rdpc = retainedRdpc; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, rdpc: retainedRdpc, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: !['phone', 'html'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[((mode === 'mixed' || mode === 'any') ? 'prose' : mode) + 'FontSize'] }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
         catch (saveError) { report(saveError, '保存资料'); }
       }
       if (!continuing && generation.story && generation.story.chapters.length === 0) {
@@ -1313,7 +1323,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   }
   function sampleStory(mode) {
     const mixedPreview = `${PROSE_PREVIEW_CONTENT}\n\n<小手机>\n[私聊]\n[char|21:40|今晚的雨好像不会停。]\n[user|21:41|那就别走了。]\n</小手机>\n\n<瞬息-html>\n<div class="demo-card"><span class="demo-kicker">今夜天气</span><strong>18°C · 小雨</strong><span class="demo-note">风从江面吹过来</span></div>\n<style>.demo-card{display:grid;gap:6px;padding:20px 22px;border-radius:18px;background:linear-gradient(140deg,#eef2f5,#e2e8ef);color:#2b3138}.demo-kicker{font-size:11px;letter-spacing:.24em;opacity:.55}.demo-card strong{font-size:20px;font-weight:500}.demo-note{font-size:12px;opacity:.6}</style>\n</瞬息-html>`;
-    return { title: mode === 'phone' ? '晚安之前' : PROSE_PREVIEW_TITLE, mode, snapshot: { character: { name: preview ? '林舟' : catalog.currentCharacter || '角色' } }, chapters: [{ complete: true, readingFontSize: state.settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'], ...(mode === 'phone' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), ...(mode === 'mixed' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), content: mode === 'phone' ? serializePhone([...PHONE_EXAMPLES, { type: 'retract', sender: 'char', time: '23:54', text: '其实，只是想多听一会儿你的声音。' }]) : mode === 'mixed' ? mixedPreview : PROSE_PREVIEW_CONTENT }] };
+    return { title: mode === 'phone' ? '晚安之前' : PROSE_PREVIEW_TITLE, mode, snapshot: { character: { name: preview ? '林舟' : catalog.currentCharacter || '角色' } }, chapters: [{ complete: true, readingFontSize: state.settings[((mode === 'mixed' || mode === 'any') ? 'prose' : mode) + 'FontSize'], ...(mode === 'phone' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), ...(mode === 'mixed' ? { phoneAppearance: phoneAppearance(state.settings.phoneAppearance) } : {}), content: mode === 'phone' ? serializePhone([...PHONE_EXAMPLES, { type: 'retract', sender: 'char', time: '23:54', text: '其实，只是想多听一会儿你的声音。' }]) : mode === 'mixed' ? mixedPreview : PROSE_PREVIEW_CONTENT }] };
   }
   async function savePhoneAppearance(value) {
     const previous = state.settings.phoneAppearance;

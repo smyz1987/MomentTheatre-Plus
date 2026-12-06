@@ -47,10 +47,12 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
   let responseSummaries = [];
   const names = { character: snapshot?.character?.name, persona: snapshot?.persona?.name };
   let content = mode === 'phone' && initialContent ? serializePhone(parsePhoneReport(initialContent, names).messages) : initialContent, title = '', rounds = 0, failures = 0, stagnant = 0, lastPart = '';
-  const metrics = (complete = true) => { const size = contentLength(content, mode), body = content || splitSummaryReply(sourceContent).body; return { content: body, sourceContent, title, complete: complete && Boolean(body.trim()), summaries: responseSummaries, summaryWarnings: plan ? (plan.century ? ['segment', 'century'] : ['segment']).filter(kind => !responseSummaries.some(s => s.kind === kind)).map(kind => kind === 'segment' ? '本次十节摘要缺失或未完整返回' : '本次百节总结缺失或未完整返回') : [], ...(mode === 'phone' || mode === 'mixed' ? { stickerSnapshot: captureStickerSnapshot(content, settings.stickers, names) } : {}), ...(mode === 'phone' ? { messageCount: size, targetMessages: target } : { wordCount: size, targetWords: target }), actual: size, target, unit, rounds, short: size < target }; };
+  // 段评块（含写一半被截断的）不得参与字数判定，否则 JSON 泄漏会把达标数字撑高。
+  const counted = value => contentLength(dpShown(value), mode);
+  const metrics = (complete = true) => { const size = counted(content), body = content || splitSummaryReply(sourceContent).body; return { content: body, sourceContent, title, complete: complete && Boolean(body.trim()), summaries: responseSummaries, summaryWarnings: plan ? (plan.century ? ['segment', 'century'] : ['segment']).filter(kind => !responseSummaries.some(s => s.kind === kind)).map(kind => kind === 'segment' ? '本次十节摘要缺失或未完整返回' : '本次百节总结缺失或未完整返回') : [], ...(mode === 'phone' || mode === 'mixed' ? { stickerSnapshot: captureStickerSnapshot(content, settings.stickers, names) } : {}), ...(mode === 'phone' ? { messageCount: size, targetMessages: target } : { wordCount: size, targetWords: target }), actual: size, target, unit, rounds, short: size < target }; };
   for (let attempt = 0; attempt < requestLimit; attempt++) {
     signal?.throwIfAborted();
-    const prior = content, size = prior ? contentLength(prior, mode) : 0;
+    const prior = content, size = prior ? counted(prior) : 0;
     if (size >= target) return metrics();
     const messages = [...base];
     if (prior) {
@@ -62,20 +64,20 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
     if (prior) messages.at(-1).content += summaryInstruction(plan);
     checkInput(messages);
     let streamed = '', rawPart;
-    const acceptTitle = (parsed, final = false) => { if (!(story?.chapters || []).some(ch => ['prose', 'mixed'].includes(ch.mode || story.mode)) && (!title || final) && parsed.title) { title = parsed.title; onTitle?.(title); } return parsed.content; };
+    const acceptTitle = (parsed, final = false) => { if (!(story?.chapters || []).some(ch => ['prose', 'mixed', 'any'].includes(ch.mode || story.mode)) && (!title || final) && parsed.title) { title = parsed.title; onTitle?.(title); } return parsed.content; };
     try {
       responseSummaries = [];
       rawPart = await host.generate({ messages, settings: requestSettings, snapshot, signal, onChunk: part => {
         streamed = part;
         onSource?.(sourceContent + (sourceContent ? '\n\n' : '') + (mode === 'phone' ? phoneSourceBlock(part) : part));
         const body = acceptTitle(extractTitle(splitSummaryReply(part, null, true).body, mode));
-        if (mode === 'prose' || mode === 'mixed') onChunk?.(dpShown(prior ? prior + '\n\n' + body : body));
+        if (mode !== 'phone') onChunk?.(dpShown(prior ? prior + '\n\n' + body : body));
         else if (!prior) onChunk?.(body);
       } });
       if (!String(rawPart || '').trim() || /^\s*<none>\s*$/i.test(rawPart)) throw Object.assign(new Error('API 返回空内容。'), { code: 'EMPTY_RESPONSE' });
       failures = 0;
     } catch (error) {
-      if ((mode === 'prose' || mode === 'mixed') && streamed.trim()) { sourceContent += (sourceContent ? '\n\n' : '') + streamed; onSource?.(sourceContent); }
+      if (mode !== 'phone' && streamed.trim()) { sourceContent += (sourceContent ? '\n\n' : '') + streamed; onSource?.(sourceContent); }
       // Preserve complete streamed phone rows even on abort, 429, or retry exhaustion.
       if (mode === 'phone' && streamed.trim()) {
         sourceContent += (sourceContent ? '\n\n' : '') + phoneSourceBlock(streamed); onSource?.(sourceContent);
@@ -87,7 +89,7 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
       const retryable = error?.code === 'EMPTY_RESPONSE' || /<none>|fetch|network|502|503|504|stream|terminated/i.test(String(error?.message || error));
       if (!retryable) throw error;
       // Keep a partial streamed prose (or mixed) response before asking for the missing tail.
-      if ((mode === 'prose' || mode === 'mixed') && streamed.trim() && !/^\s*<none>\s*$/i.test(streamed)) {
+      if (mode !== 'phone' && streamed.trim() && !/^\s*<none>\s*$/i.test(streamed)) {
         const part = acceptTitle(extractTitle(splitSummaryReply(streamed).body, mode)).trim();
         if (part) { content = prior ? prior + '\n\n' + part : part; onChunk?.(dpShown(content)); }
       }
@@ -123,8 +125,8 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
     }
     lastPart = body;
     onChunk?.(dpShown(content));
-    stagnant = contentLength(content, mode) <= size ? stagnant + 1 : 0;
-    if (contentLength(content, mode) >= target) return metrics();
+    stagnant = counted(content) <= size ? stagnant + 1 : 0;
+    if (counted(content) >= target) return metrics();
     if (stagnant >= 2) return metrics();
   }
   return metrics();
