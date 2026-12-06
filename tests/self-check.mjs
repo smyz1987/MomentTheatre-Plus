@@ -278,7 +278,16 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
 
 // ---------- K. 1.4.0 晋江段评 ----------
 {
-  const { duanpingSplitAuxiliary, duanpingParsePayload, duanpingPromptFor, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored, duanpingClient } = await import(src('duanping.js'));
+  const { duanpingSplitAuxiliary, duanpingParsePayload, duanpingMergeRecords, duanpingPromptFor, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored, duanpingClient } = await import(src('duanping.js'));
+  const twoBlocks = duanpingSplitAuxiliary('第一段。\n<!-- <rdpc-data>{"paragraphs":[{"quote":"第一段。","heat":3,"comments":[{"name":"甲","text":"一","likes":0}]}]}</rdpc-data> -->\n\n第二段。\n<!-- <rdpc-data>{"paragraphs":[{"quote":"第二段。","heat":4,"comments":[{"name":"乙","text":"二","likes":0}]},{"quote":"第一段。","heat":9,"comments":[{"name":"丙","text":"三","likes":0}]}]}</rdpc-data> -->');
+  check('[段评] 补足后多块全部拆出', twoBlocks.payloads.length === 2 && !twoBlocks.body.includes('rdpc-data'));
+  const merged = duanpingMergeRecords(twoBlocks.payloads, null);
+  check('[段评] 多块按锚点去重保留先见', merged.length === 2 && merged.map(m => m.quote).join('|') === '第一段。|第二段。');
+  const oneBad = duanpingMergeRecords(['{坏 JSON', JSON.stringify({ paragraphs: [{ quote: '第二段。', heat: 2, comments: [{ name: '丁', text: '四', likes: 0 }] }] })], null);
+  check('[段评] 单块损坏不拖垮其余', oneBad.length === 1 && oneBad[0].quote === '第二段。');
+  let mergeThrew = false;
+  try { duanpingMergeRecords(['{全坏'], null); } catch { mergeThrew = true; }
+  check('[段评] 全部损坏时仍抛错', mergeThrew);
   const withBlock = duanpingSplitAuxiliary('第一段。\n\n第二段。\n<!-- <rdpc-data>{"paragraphs":[]}</rdpc-data> -->');
   check('[段评] 拆块保正文', withBlock.body.trim() === '第一段。\n\n第二段。' && withBlock.found && withBlock.complete);
   const quoted = duanpingSplitAuxiliary('正文。\n<rdpc-data>{"a":"含 </rdpc-data> 的字符串"}</rdpc-data>');
@@ -327,7 +336,9 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const reader = readFileSync(resolve(import.meta.dirname, '../src/reader.js'), 'utf8');
   check('[段评] 阅读文档注入客户端与非卡片也带 nonce', reader.includes('duanpingClient.toString()') && reader.includes('cards || duanping'));
   const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
-  check('[段评] 设置开关与结果拆块接线', app.includes("update('duanpingEnabled'") && app.includes('duanpingSplitAuxiliary(result.content)') && app.includes('duanpingKeepOwn(records, unfinished.rdpc)'));
+  check('[段评] 设置开关与结果拆块接线', app.includes("update('duanpingEnabled'") && app.includes('duanpingSplitAuxiliary(result.content)') && app.includes('duanpingKeepOwn(records, unfinished.rdpc)') && app.includes('duanpingMergeRecords(aux.payloads'));
+  const dpSrc = readFileSync(resolve(import.meta.dirname, '../src/duanping.js'), 'utf8');
+  check('[段评] 保存成功后热度气泡立即刷新', dpSrc.includes("if (saved === false)") && /const saved = await saver\(\);[\s\S]{0,200}?mount\(\);/.test(dpSrc));
   check('[段评] 消息桥按 token+章节双绑定校验', app.includes("data.type === 'shunxi-rdpc'") || app.includes("data.action === 'record'"));
   check('[段评] 正文/混合/不限模式启用', app.includes("settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode)") && app.includes("['prose', 'mixed', 'any'].includes(mode) ? story.chapters[index]"));
   const promptSrc = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');

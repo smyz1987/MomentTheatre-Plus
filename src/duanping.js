@@ -138,6 +138,19 @@ export function duanpingParsePayload(raw, limits = null) {
   return result;
 }
 
+// ---------- 多块合并：自动补足后正文里可能有多个数据块，按锚点去重、先到先得 ----------
+export function duanpingMergeRecords(payloads, limits = null) {
+  const list = Array.isArray(payloads) ? payloads : payloads ? [payloads] : [];
+  const merged = [];
+  let firstError = null;
+  for (const block of list) {
+    try { for (const record of duanpingParsePayload(block, limits) || []) if (!merged.some(item => item.id === record.id)) merged.push(record); }
+    catch (error) { if (!firstError) firstError = error; }
+  }
+  if (!merged.length && firstError) throw firstError;
+  return merged;
+}
+
 // ---------- 重新生成时保留“我”的评论与投票（Rainday keepOwnComments 原样） ----------
 export function duanpingKeepOwn(next, previous) {
   if (!previous || !Array.isArray(previous.paragraphs)) return next;
@@ -269,7 +282,7 @@ export function normalizeDuanpingStored(input) {
   if (!input || typeof input !== 'object' || !Array.isArray(input.paragraphs)) return null;
   const paragraphs = input.paragraphs.slice(0, 20).map((item, index) => {
     if (!item || typeof item !== 'object') return null;
-    const text = dpNormal(item.text || item.quote, 6000);
+    const text = dpShortText(item.text || item.quote, 6000);
     if (!text) return null;
     const cleanComment = (comment, commentIndex) => {
       if (!comment || typeof comment !== 'object') return null;
@@ -1073,6 +1086,7 @@ button:focus-visible,input:focus-visible { outline:1px solid var(--accent); outl
     try {
       const saved = await saver();
       if (saved === false) { rollback(); if (activeRecord === record) close(); notice('正文刚刚变化，评论未能保存，请重新打开这一段。', true); return false; }
+      mount();
       return true;
     } catch (_) { rollback(); notice('评论未能保存，请稍后重试。', true); return false; }
     finally { pendingRecords.delete(record); if (!disposed && activeRecord === record) renderComments(record, saver); }

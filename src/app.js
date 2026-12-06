@@ -19,7 +19,7 @@ import { readerToken } from './regex-card.js';
 import { syncCharacterBooks } from './character-sources.js';
 import { ReaderAssets } from './reader-assets.js';
 import { defaultRegexSelection, selectedRegexRules, transformProse } from './preset-regex.js';
-import { duanpingPromptFor, duanpingSplitAuxiliary, duanpingParsePayload, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
+import { duanpingPromptFor, duanpingSplitAuxiliary, duanpingParsePayload, duanpingMergeRecords, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
 import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
@@ -645,12 +645,12 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         const aux = duanpingSplitAuxiliary(result.content);
         result.content = aux.body;
         if (result.sourceContent) result.sourceContent = duanpingSplitAuxiliary(result.sourceContent).body;
-        let records = null;
-        if (aux.payload) {
-          try { records = duanpingParsePayload(aux.payload, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
+        let records = [];
+        if (aux.payloads.length) {
+          try { records = duanpingMergeRecords(aux.payloads, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
         }
-        if (records && unfinished) records = duanpingKeepOwn(records, unfinished.rdpc);
-        if (records?.length) result.rdpc = { version: 1, paragraphs: records };
+        if (records.length && unfinished) records = duanpingKeepOwn(records, unfinished.rdpc);
+        if (records.length) result.rdpc = { version: 1, paragraphs: records };
         else if (aux.incomplete) notify('段评数据在正文结束前没有写完；正文已保留，可再续写一次补上。');
         else if (!aux.found) notify('这次正文没有收到段评数据；正文已保留，下次生成会再次要求附带。');
       }
@@ -680,8 +680,16 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     } catch (error) {
       if (controller.signal.aborted) await new Promise(resolve=>setTimeout(resolve,0));
       if (generation.stage !== '读取资料' && !generation.appended && generation.story && (generation.partial.trim() || generation.sourceContent?.trim())) {
-        const retainedContent = generation.partial || (mode === 'html' ? generation.sourceContent : splitSummaryReply(generation.sourceContent).body);
-        try { if (unfinished) { unfinished.content = retainedContent; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: ['prose', 'mixed'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
+        const rawRetained = generation.partial || (mode === 'html' ? generation.sourceContent : splitSummaryReply(generation.sourceContent).body);
+        const retainedContent = duanpingOn && mode !== 'phone' ? duanpingSplitAuxiliary(rawRetained).body : rawRetained;
+        let retainedRdpc = null;
+        if (duanpingOn && mode !== 'phone' && mode !== 'html') {
+          const aux = duanpingSplitAuxiliary(generation.sourceContent || rawRetained);
+          let recs = [];
+          try { recs = duanpingMergeRecords(aux.payloads, duanpingPrefs); } catch (error) { report(error, '段评解析'); }
+          if (recs.length) retainedRdpc = { version: 1, paragraphs: recs };
+        }
+        try { if (unfinished) { unfinished.content = retainedContent; if (retainedRdpc) unfinished.rdpc = retainedRdpc; unfinished.sourceContent = generation.sourceContent || unfinished.sourceContent; if (mode === 'phone' || mode === 'mixed') unfinished.stickerSnapshot = captureStickerSnapshot(unfinished.content, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }); unfinished.complete = false; invalidateSummaries(generation.story, generation.story.chapters.length - 1); generation.story.updatedAt = Date.now(); } else appendChapter(generation.story, { content: retainedContent, rdpc: retainedRdpc, sourceContent: generation.sourceContent, stickerSnapshot: mode === 'phone' || mode === 'mixed' ? captureStickerSnapshot(retainedContent, settings.stickers, { character: generation.story.snapshot?.character?.name, persona: generation.story.snapshot?.persona?.name }) : [], readingRegex: generation.readingRegex, instruction: generation.instruction, complete: false, mode, phoneAppearance: appearance, targetWords: ['prose', 'mixed'].includes(mode) ? settings.words : 0, targetMessages: mode === 'phone' ? settings.targetMessages : 0, themeId: readingTheme?.id || '', readingTheme, readingFontSize: settings[(mode === 'mixed' ? 'prose' : mode) + 'FontSize'] }); chapterIndex = generation.story.chapters.length - 1; await persist(); }
         catch (saveError) { report(saveError, '保存资料'); }
       }
       if (!continuing && generation.story && generation.story.chapters.length === 0) {
