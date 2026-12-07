@@ -353,6 +353,21 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[HTML续写] 模型层允许多版本、只禁混排', !mdl.includes('不支持续写') && mdl.includes("(story.mode === 'html') !== (mode === 'html')") && !mdl.includes('chapters.length <= 1 && chapters.every(c => c.mode === \'html\')'));
 }
 {
+  const ex = await import(src('story-export.js'));
+  const doc = title => `<!doctype html><html><head><title>${title}</title></head><body>${title}</body></html>`;
+  const story = { title: '作品', mode: 'html', snapshot: {}, chapters: [
+    { mode: 'html', content: doc('旧版标记'), readingRegex: [] },
+    { mode: 'html', content: doc('新版标记'), readingRegex: [] },
+  ] };
+  const file = ex.storyHtmlFile({ settings: {} }, story);
+  check('[HTML续写] 单篇导出取最新版本', file.content.includes('新版标记') && !file.content.includes('旧版标记'));
+  check('[不限] 章节不再被 TXT 拒收', ex.canExportText({ mode: 'any', chapters: [{ mode: 'any' }] }));
+  const arc = readFileSync(resolve(import.meta.dirname, '../src/archive.js'), 'utf8');
+  check('[HTML续写] 分类批量导出取最新版本', arc.includes('story.chapters.at(-1)?.content'));
+  const prm = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');
+  check('[不限] 续写不再重复塞标题指令', prm.includes("['prose', 'mixed', 'any'].includes(ch.mode || 'prose')"));
+}
+{
   const gen = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
   check('[段评] 生成拼入提示词且历史清洗', gen.includes("instruction: [instruction, duanping].filter(Boolean).join('\\n\\n')") && gen.includes('dpShown(prior)'));
   const reader = readFileSync(resolve(import.meta.dirname, '../src/reader.js'), 'utf8');

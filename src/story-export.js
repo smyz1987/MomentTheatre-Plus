@@ -6,12 +6,13 @@ import { storyPlainText } from './story-copy.js';
 
 // 混合章节也能出 TXT：正文取可读文字、小手机转对话行、卡片只留文字，与「复制·文本」同一份结果。
 export const canExportText = story => story.mode !== 'html' && story.chapters.length > 0 &&
-  story.chapters.every(ch => ['prose', 'mixed'].includes(ch.mode || story.mode));
+  story.chapters.every(ch => ['prose', 'mixed', 'any'].includes(ch.mode || story.mode));
 
 export function storyHtmlFile(state, story, extra = {}) {
   if (!story.chapters.length) throw new Error('这篇番外还没有可导出的章节。');
+  const latest = story.chapters.at(-1);
   const content = story.mode === 'html'
-    ? cleanHtml(story.chapters[0].content, story.chapters[0].readingRegex, story.snapshot)
+    ? cleanHtml(latest.content, latest.readingRegex, story.snapshot)
     : renderReader(story, resolveChapterTheme(state, story, story.chapters[0]), null, ch => resolveChapterTheme(state, story, ch), null, { bookCap: false, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), ...extra });
   if (!content.trim()) throw new Error('这篇作品没有可导出的 HTML 内容。');
   return { name: safeName(story.title) + '.html', content, type: 'text/html;charset=utf-8' };
