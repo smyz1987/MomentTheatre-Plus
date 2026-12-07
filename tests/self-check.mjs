@@ -346,6 +346,9 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[搜索] 单选长列表/预设/正则各有搜索框', app.includes('placeholder: `搜索${title}`') && app.includes("'搜索正则'") && app.includes("没有匹配的预设。"));
   const genH = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
   check('[HTML续写] 生成端不再拦续写', !genH.includes('HTML 作品不支持续写') && genH.includes("chapters: story?.chapters || [], instruction"));
+  const dpDecl = app.indexOf('const duanpingOn');
+  const tryOpen = app.indexOf('host.onMainConflict = (');
+  check('[段评] duanpingOn 声明先于 try，catch 引用不再越界', dpDecl !== -1 && dpDecl < tryOpen);
 }
 {
   const gen = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');

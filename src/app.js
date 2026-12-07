@@ -618,6 +618,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     generationError = null;
     const appearance = mode === 'phone' || mode === 'mixed' ? phoneAppearance(unfinished ? unfinished.phoneAppearance : settings.phoneAppearance) : undefined;
     const generation = { controller, partial: unfinished?.content || '', stream: settings.stream !== false, story: previousStory, instruction: unfinished?.instruction || (continuing ? previousStory.continuationDraft || '' : ''), conflict: false, appended: false, stage: '读取资料' };
+    const duanpingOn = settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode) && !preview;
+    const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
     task = generation; launcher.classList.remove('complete'); launcher.classList.add('busy'); render();
     host.onMainConflict = () => { generation.conflict = true; controller.abort(); };
     try {
@@ -632,8 +634,6 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       if (readingTheme && !preview) readerAssets.prepare(renderReader(sampleStory(mode), readingTheme, 0)).catch(() => {});
       const snapshot = previousStory?.snapshot ? { ...previousStory.snapshot, ...operationPreset } : await host.snapshot(settings, operationPreset);
       generation.readingRegex = unfinished?.readingRegex || [];
-      const duanpingOn = settings.duanpingEnabled === true && ['prose', 'mixed', 'any'].includes(mode) && !preview;
-      const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
       if ((mode === 'prose' || mode === 'html' || mode === 'mixed' || mode === 'any') && !unfinished) {
         try { generation.readingRegex = selectedRegexRules(await host.presetRegexDetail(operationPreset.presetName || '__none__'), settings); if (mode === 'html') snapshot.htmlFiltersCaptured = true; }
         catch (error) { report(error, '读取预设正则'); }
