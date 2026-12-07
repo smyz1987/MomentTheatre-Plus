@@ -235,13 +235,21 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const choice = dropdown(title, options.find(o => o.value === value)?.label || value);
     const groupName = id();
     choice.panel.setAttribute('role', 'radiogroup');
-    choice.panel.append(...options.map(option => {
+    const rows = options.map(option => {
       const input = el('input', { type: 'radio', name: groupName, value: option.value, checked: option.value === value, 'aria-label': `${title}：${option.label}`, onChange: () => {
         choice.caption.textContent = option.label; choice.caption.title = option.label;
         onChange(option.value);
       } });
       return choiceRow(input, option.label);
-    }));
+    });
+    // 长列表（模型、主题）给个搜索框，只按名称过滤，不改选中状态。
+    if (options.length > 8) {
+      const search = el('input', { type: 'search', placeholder: `搜索${title}`, 'aria-label': `搜索${title}`, onInput: e => {
+        const q = e.target.value.trim().toLowerCase();
+        rows.forEach((row, index) => { row.hidden = Boolean(q) && !String(options[index].label).toLowerCase().includes(q); });
+      } });
+      choice.panel.append(search, ...rows);
+    } else choice.panel.append(...rows);
     return choice.menu;
   }
   const dropdownField = (title, menu) => el('div', { class: 'field' }, el('span', { class: 'field-label' }, title), menu);
@@ -505,7 +513,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       if (chapterMode !== 'html' && chapterIndex === story.chapters.length - 1) {
         try { canTopUp = contentLength(chapter.content, chapterMode) < chapterTarget; } catch { /* Keep malformed partial content editable. */ }
       }
-      page.append(el('div', { class: 'chapter-bar' }, el('div', { class: 'chapter-progress' }, el('span', { class: 'chapter-count muted', 'aria-live': 'polite', title: chapterMode === 'phone' ? '按有效消息条数统计' : '中文逐字、英文按单词，代码和标签不计' }, chapterCount(story, chapter)), chapterMode === 'mixed' ? (() => { const stats = mixedStats(chapter.content); return el('span', { class: 'chapter-mixed-scale muted' }, `正文 ${stats.prose} · 手机 ${stats.phones} · 卡片 ${stats.cards}`); })() : null, canTopUp && !editing ? button('继续补足', () => run(false, true), { class: 'text-button', disabled: Boolean(task) }) : null), el('div', { class: 'chapter-tools' }, story.mode === 'html' ? null : el('div', { class: 'chapter-buttons', 'aria-label': '章节' }, story.chapters.map((ch, i) => button(String(i + 1), () => { if (editing) return notify('请先保存编辑。'); chapterIndex = i; render(); }, { 'aria-pressed': chapterIndex === i, class: chapterIndex === i ? 'selected' : '' }))), expand)));
+      page.append(el('div', { class: 'chapter-bar' }, el('div', { class: 'chapter-progress' }, el('span', { class: 'chapter-count muted', 'aria-live': 'polite', title: chapterMode === 'phone' ? '按有效消息条数统计' : '中文逐字、英文按单词，代码和标签不计' }, chapterCount(story, chapter)), chapterMode === 'mixed' ? (() => { const stats = mixedStats(chapter.content); return el('span', { class: 'chapter-mixed-scale muted' }, `正文 ${stats.prose} · 手机 ${stats.phones} · 卡片 ${stats.cards}`); })() : null, canTopUp && !editing ? button('继续补足', () => run(false, true), { class: 'text-button', disabled: Boolean(task) }) : null), el('div', { class: 'chapter-tools' }, el('div', { class: 'chapter-buttons', 'aria-label': story.mode === 'html' ? '版本' : '章节' }, story.chapters.map((ch, i) => button(String(i + 1), () => { if (editing) return notify('请先保存编辑。'); chapterIndex = i; render(); }, { 'aria-pressed': chapterIndex === i, class: chapterIndex === i ? 'selected' : '' }))), expand)));
       if (editing) {
         const phoneChapter = (story.chapters[chapterIndex].mode || story.mode) === 'phone';
         const titleInput = el('input', { value: state.editorDraft?.title ?? story.title, maxlength: 120, onInput: e => { state.editorDraft.title = e.target.value; scheduleSave(); } });
@@ -583,6 +591,11 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
             el('div', { class: 'submit-row' }, el('fieldset', { class: 'mode-choice', disabled: Boolean(task) }, el('legend', {}, '续写模式'), ['prose','mixed','phone'].map(value => el('label', {}, el('input', { type: 'radio', name: 'continuation-mode', value, checked: (story.continuationMode || story.mode) === value, onChange: () => { story.continuationMode = value; scheduleSave(); } }), modeLabel(value)))), button(task ? '生成中…' : '开始续写', () => run(true), { class: 'primary', disabled: Boolean(task) })));
           page.append(continuation);
         }
+      } else if (!editing && story.mode === 'html' && story.chapters.length) {
+        const input = el('textarea', { rows: 3, value: story.continuationDraft || '', placeholder: '想给这份作品加什么、改什么？也可以只写剧情或氛围推进。', disabled: Boolean(task), onInput: e => { story.continuationDraft = e.target.value; scheduleSave(); } });
+        page.append(el('div', { class: 'continuation' }, el('p', { class: 'muted' }, `基于第 ${story.chapters.length} 版继续完善：保持原架构、先修稳可运行，再按你的要求扩展。`),
+          label('续写要求（选填）', input, '留空则自然增补新内容'),
+          el('div', { class: 'submit-row' }, button(task ? '生成中…' : '续写本作品', () => run(true), { class: 'primary', disabled: Boolean(task) }))));
       }
     } else if (!task && story) page.append(el('div', { class: 'empty-state' }, el('h2', {}, story.title || '番外'), el('p', {}, '这篇番外暂无章节。'), button('删除整篇', () => deleteStory(story))));
     else if (!task) page.append(el('div', { class: 'empty-state' }, el('h2', {}, '故事从这里开始'), el('p', {}, '写下另一种相遇。正文、小手机与 HTML，由你选择。')));
@@ -597,7 +610,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const mode = unfinished ? unfinished.mode || previousStory.mode : continuing ? previousStory?.continuationMode || previousStory?.mode : state.draft.mode;
     const prompt = previousStory ? previousStory.prompt : state.draft.prompt;
     if (!prompt.trim()) return notify('请先填写番外内容。', true);
-    if (continuing && (!previousStory?.chapters.length || previousStory.mode === 'html' || mode === 'html')) return;
+    if (continuing && !previousStory?.chapters.length) return;
     if (continuing && previousStory.chapters.at(-1).complete === false) return incompleteLastChapter(previousStory);
     const controller = new AbortController();
     finishedSound.prepare();
@@ -1153,7 +1166,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       el('span', { class: 'story-meta' }, `${story.mode === 'html' ? '独立作品' : `${story.chapters.length} 节`} · ${new Set(story.chapters.map(ch => ch.mode || story.mode)).size > 1 ? '混合' : modeLabel(story.chapters[0]?.mode || story.mode)}`),
       el('span', { class: 'story-categories' }, story.categoryIds.map(key => state.categories.find(c => c.id === key)?.name).filter(Boolean).join(' / ') || '未分类'),
       el('span', { class: 'story-tags' }, story.tags.slice(0, 3).join(' · ')),
-      button('续写', () => { if (task) return notify('请先完成当前生成。'); if (story.mode === 'html') return notify('HTML 作品不支持续写。'); if (!story.chapters.length) return notify('这篇番外还没有章节。'); storyId = story.id; chapterIndex = story.chapters.length - 1; tab = 'generate'; continuationOpen = true; render(); }, { class: 'text-button', 'aria-label': `续写${story.title}`, disabled: selections.stories.active || Boolean(task) }),
+      button('续写', () => { if (task) return notify('请先完成当前生成。'); if (!story.chapters.length) return notify('这篇番外还没有章节。'); storyId = story.id; chapterIndex = story.chapters.length - 1; tab = 'generate'; continuationOpen = true; render(); }, { class: 'text-button', 'aria-label': `续写${story.title}`, disabled: selections.stories.active || Boolean(task) }),
       button('⋯', () => organize(story), { 'aria-label': `整理${story.title}`, class: 'icon-button', disabled: selections.stories.active })));
   }
   async function commitScripts(collections) {
@@ -1730,15 +1743,15 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         } });
         return { label: option.label, row: choiceRow(input, option.label, option.value === '__none__' ? null : sourceArrow(kind, option.value, option.label)) };
       });
-      // 世界书可能几十上百本，给多选列表一个搜索框，只按名字过滤，不改动已勾选的选择。
+      // 预设、世界书都可能几十上百条，给列表一个搜索框，只按名字过滤，不改动已勾选的选择。
       const list = el('div', { class: isBook ? 'source-list' : null }, rows.map(item => item.row));
-      const empty = isBook ? el('p', { class: 'muted source-list-empty', hidden: true }, '没有匹配的世界书。') : null;
-      const search = isBook ? el('input', { type: 'search', placeholder: '搜索世界书', 'aria-label': '搜索世界书', onInput: e => {
+      const empty = el('p', { class: 'muted source-list-empty', hidden: true }, isBook ? '没有匹配的世界书。' : '没有匹配的预设。');
+      const search = el('input', { type: 'search', placeholder: `搜索${title}`, 'aria-label': `搜索${title}`, onInput: e => {
         const q = e.target.value.trim().toLowerCase();
         let shown = 0;
         for (const item of rows) { const hide = Boolean(q) && !item.label.toLowerCase().includes(q); item.row.hidden = hide; if (!hide) shown++; }
         empty.hidden = shown > 0;
-      } }) : null;
+      } });
       const body = el('div', { class: 'source-body' }, rows.length ? [search, list, empty] : el('p', { class: 'muted' }, `当前酒馆没有${title}。`));
       sourceMenuControls(menu, panel, body, () => JSON.stringify(draft) !== JSON.stringify(state.settings[field]), () => {
         if (isBook && characterKey !== state.settings.bookCharacter) throw new Error('角色已切换，请关闭列表后重新选择世界书。');
@@ -1767,7 +1780,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const name = rule => draft.edits[rule.id]?.scriptName || rule.scriptName;
       const updateCaption = () => { caption.textContent = detail.rules.filter(rule => draft.selected.includes(rule.id)).map(name).join('、') || (detail.rules.length ? '选择正则（可多选）' : emptyText); caption.title = caption.textContent; };
       updateCaption();
-      const body = el('div', {}, detail.rules.length ? detail.rules.map(rule => {
+      const entries = detail.rules.map(rule => {
         const check = el('input', { type:'checkbox', checked:draft.selected.includes(rule.id), 'aria-label':'使用正则' + name(rule), onChange:e => {
           draft.selected = e.target.checked ? [...new Set([...draft.selected, rule.id])] : draft.selected.filter(id => id !== rule.id);
         } });
@@ -1786,8 +1799,17 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           sourceSaveControls(pop.querySelector('.popup-heading'), detailBody, () => pop.close(), () => JSON.stringify(value) !== original, () => patch(value));
           pop.addEventListener('close', () => paint(detail), { once:true });
         }, { class:'source-arrow icon-button', 'aria-label':'查看正则：' + name(rule) });
-        arrow.innerHTML = phoneIcon('arrow'); return choiceRow(check, name(rule), arrow);
-      }) : el('p', {class:'muted'}, emptyText));
+        arrow.innerHTML = phoneIcon('arrow'); return { label: name(rule), row: choiceRow(check, name(rule), arrow) };
+      });
+      const regexList = el('div', { class: 'source-list' }, entries.map(item => item.row));
+      const regexEmpty = el('p', { class: 'muted source-list-empty', hidden: true }, '没有匹配的正则。');
+      const regexSearch = entries.length > 8 ? el('input', { type: 'search', placeholder: '搜索正则', 'aria-label': `搜索${title}`, onInput: e => {
+        const q = e.target.value.trim().toLowerCase();
+        let shown = 0;
+        for (const item of entries) { const hide = Boolean(q) && !item.label.toLowerCase().includes(q); item.row.hidden = hide; if (!hide) shown++; }
+        regexEmpty.hidden = shown > 0;
+      } }) : null;
+      const body = el('div', {}, entries.length ? [regexSearch, regexList, regexEmpty].filter(Boolean) : el('p', {class:'muted'}, emptyText));
       sourceMenuControls(menu, panel, body, () => JSON.stringify(draft) !== original, () => patch(draft));
       menu.onSourceClose = () => paint(detail);
     };
