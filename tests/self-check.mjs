@@ -332,6 +332,22 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 旧资料不新增键保持校验形状', !Object.hasOwn(legacy.settings, 'duanpingEnabled') && !Object.hasOwn(legacy.settings, 'duanpingPrefs'));
 }
 {
+  const { buildMessages } = await import(src('prompt.js'));
+  const snapshot = { character: { name: '甲' }, persona: { name: '我' }, books: [], context: [] };
+  const fresh = buildMessages({ snapshot, prompt: '做一个小游戏', mode: 'html' });
+  const cont = buildMessages({ snapshot, prompt: '做一个小游戏', mode: 'html', chapters: [{ mode: 'html', content: '<html>旧</html>', sourceContent: '<!doctype html><html><head></head><body>旧</body></html>' }], instruction: '加一个成就系统' });
+  const flatCont = JSON.stringify(cont);
+  check('[HTML续写] 新做请求不变', !JSON.stringify(fresh).includes('上一版 HTML') && JSON.stringify(fresh).includes('HTML作品模式'));
+  check('[HTML续写] 带上一版全文与保架构指令', flatCont.includes('【上一版 HTML】') && flatCont.includes('<!doctype html><html><head></head><body>旧</body></html>') && flatCont.includes('先排查并修复可能存在的 bug') && flatCont.includes('续写要求：加一个成就系统') && !flatCont.includes('本作品不提供续写'));
+}
+{
+  const app = readFileSync(resolve(import.meta.dirname, '../src/app.js'), 'utf8');
+  check('[HTML续写] UI 放行并给版本切换', app.includes("if (continuing && !previousStory?.chapters.length) return;") && app.includes('续写本作品') && app.includes("'aria-label': story.mode === 'html' ? '版本' : '章节'"));
+  check('[搜索] 单选长列表/预设/正则各有搜索框', app.includes('placeholder: `搜索${title}`') && app.includes("'搜索正则'") && app.includes("没有匹配的预设。"));
+  const genH = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
+  check('[HTML续写] 生成端不再拦续写', !genH.includes('HTML 作品不支持续写') && genH.includes("chapters: story?.chapters || [], instruction"));
+}
+{
   const gen = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');
   check('[段评] 生成拼入提示词且历史清洗', gen.includes("instruction: [instruction, duanping].filter(Boolean).join('\\n\\n')") && gen.includes('dpShown(prior)'));
   const reader = readFileSync(resolve(import.meta.dirname, '../src/reader.js'), 'utf8');

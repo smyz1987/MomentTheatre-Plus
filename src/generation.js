@@ -22,9 +22,8 @@ export async function generateChapter({ host, settings, snapshot, story, prompt,
   // 段评开启时：数据块不进展示层，也不回喂给模型；metrics 保留原始文本，由调用方统一拆块。
   const dpShown = value => duanping ? duanpingSplitAuxiliary(value).body : value;
   if (mode === 'html') {
-    if (story?.chapters?.length) throw new Error('HTML 作品不支持续写。');
-    const messages = buildMessages({ snapshot, prompt, mode, maxInputChars: 1000000 });
-    checkInput(messages); signal?.throwIfAborted(); onPhase?.('正在生成完整 HTML…');
+    const messages = buildMessages({ snapshot, prompt, mode, chapters: story?.chapters || [], instruction, maxInputChars: 1000000 });
+    checkInput(messages); signal?.throwIfAborted(); onPhase?.((story?.chapters?.length ? '正在基于上一版完善 HTML…' : '正在生成完整 HTML…'));
     const sourceContent = await host.generate({ messages, settings, snapshot, signal, onChunk: raw=>{onSource?.(raw);onChunk?.(cleanHtml(raw));} });
     onSource?.(sourceContent);
     const content = cleanHtml(sourceContent);

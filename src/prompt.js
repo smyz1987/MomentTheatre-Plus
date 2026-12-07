@@ -83,7 +83,8 @@ export function buildMessages({ snapshot, prompt, mode, chapters = [], instructi
   const macros = macroContext();
   const c = snapshot.character || {}, u = snapshot.persona || {};
   const reference = chapters.map(chapter => chapter.mode === 'phone' ? { ...chapter, content: serializePhone(parsePhoneReport(chapter.content, { character: snapshot.character?.name, persona: snapshot.persona?.name }).messages) } : chapter.mode === 'mixed' ? { ...chapter, content: stripMixedForHistory(chapter.content) } : chapter);
-  const memory = storyMemory({ chapters: reference, summaries: summary ? [...summaries, summary] : summaries, recentCount: summaryPlan ? 9 : 2, budget: summaryPlan ? 200000 : 60000 });
+  const previousHtml = mode === 'html' && chapters.length ? String(chapters.at(-1)?.sourceContent || chapters.at(-1)?.content || '') : '';
+  const memory = mode === 'html' ? { messages: [], clipped: false } : storyMemory({ chapters: reference, summaries: summary ? [...summaries, summary] : summaries, recentCount: summaryPlan ? 9 : 2, budget: summaryPlan ? 200000 : 60000 });
   const initial = expand(prompt, snapshot, macros);
   const continuation = expand(instruction, snapshot, macros);
   const originalContext = Array.isArray(snapshot.context) ? snapshot.context : [];
@@ -157,13 +158,15 @@ export function buildMessages({ snapshot, prompt, mode, chapters = [], instructi
   const injectedHistory = injectHistory(history, injections);
   if (historyAdded) messages.splice(messages.indexOf(historySlot), 1, ...injectedHistory);
   else messages.push(...injectedHistory);
-  if (mode === 'html' && chapters.length) throw new Error('HTML 作品不支持续写。');
   const format = mode === 'html' ? HTML_PROMPT : mode === 'phone'
     ? phonePrompt(stickers, allowRetract)
     : mode === 'mixed' ? mixedPrompt(stickers)
     : '输出可直接阅读的正文，用自然段落，不输出章节编号、创作说明或 HTML。发言使用成对引号；按文意可使用 **加粗**、*斜体*、~~删除线~~，无需刻意凑齐格式。';
   const target = mode === 'phone' ? `至少 ${targetMessages} 条消息（按有效消息行计数，不按字数）` : `至少 ${words} 字（中文字逐字计，英文按单词计；HTML 标签、CSS、脚本和代码不计入）`;
-  messages.push({ role: 'user', content: mode === 'html' ? format : chapters.length
+  const HTML_CONTINUE_PROMPT = '【HTML 续写模式】上一条消息是这篇作品最近一版的完整 HTML。在保持原有整体架构、视觉风格与已有功能的前提下工作：先排查并修复可能存在的 bug，确保整份文档没有报错、可直接运行；再按续写要求增补或完善新内容。未被要求改动的部分原样保留；输出修改后的完整 HTML 文档（从 <!doctype html> 到 </html>），不是补丁、片段或 diff。';
+  if (mode === 'html' && chapters.length) {
+    messages.push({ role: 'user', content: `【上一版 HTML】\n${previousHtml}` }, { role: 'user', content: HTML_CONTINUE_PROMPT + (continuation ? `\n续写要求：${continuation}` : '') + `\n${format}` });
+  } else messages.push({ role: 'user', content: mode === 'html' ? format : chapters.length
     ? `根据以上番外续写第 ${chapters.length + 1} 节，不重复上文。本节${target}。${continuation ? `本次要求：${continuation}` : '请自然接续。'}\n${format}`
     : `现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}\n${format}` });
   if (mode !== 'phone' && !chapters.some(ch => ['prose', 'mixed'].includes(ch.mode || 'prose'))) messages.at(-1).content += '\n必须根据故事内容拟定一个独立标题，语气随番外氛围变化：喜剧可跳脱，酸涩或严肃故事用克制的标题。不得把用户指令当标题。' + (mode === 'html' ? '标题放在完整 HTML 的 <title> 中。' : '首行输出 <shunxi-title> 与 </shunxi-title> 这一对标签，标签内填写你实际拟定的标题，不得填占位词。换行后开始正文，正文不重复标题；标题不计入目标字数。');
