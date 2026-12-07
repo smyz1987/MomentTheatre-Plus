@@ -349,6 +349,8 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const dpDecl = app.indexOf('const duanpingOn');
   const tryOpen = app.indexOf('host.onMainConflict = (');
   check('[段评] duanpingOn 声明先于 try，catch 引用不再越界', dpDecl !== -1 && dpDecl < tryOpen);
+  const mdl = readFileSync(resolve(import.meta.dirname, '../src/model.js'), 'utf8');
+  check('[HTML续写] 模型层允许多版本、只禁混排', !mdl.includes('不支持续写') && mdl.includes("(story.mode === 'html') !== (mode === 'html')") && !mdl.includes('chapters.length <= 1 && chapters.every(c => c.mode === \'html\')'));
 }
 {
   const gen = readFileSync(resolve(import.meta.dirname, '../src/generation.js'), 'utf8');

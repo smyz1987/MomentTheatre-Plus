@@ -34,7 +34,7 @@ export function newStory({ title, prompt, mode, themeId, snapshot }) {
 }
 export function appendChapter(story, { content, instruction = '', complete = true, mode = story.mode, themeId = story.themeId, readingTheme = null, readingFontSize, phoneAppearance, stickerSnapshot = [], wordCount = 0, targetWords = 0, messageCount = 0, targetMessages = 0, sourceContent = '', readingRegex = [], rdpc = null }) {
   if (!text(content).trim() && !text(sourceContent).trim()) throw new Error('没有可保存的生成内容。');
-  if ((story.mode === 'html' || mode === 'html') && (story.mode !== 'html' || mode !== 'html' || story.chapters.length)) throw new Error('HTML 作品独立保存，不支持续写或混合章节。');
+  if ((story.mode === 'html') !== (mode === 'html')) throw new Error('HTML 章节只能与 HTML 作品共存，不能和正文、小手机混排。');
   const last = story.chapters.at(-1);
   if (last && !last.complete) throw new Error('请先整理未完成的最后一节，再继续续写。');
   const phoneLike = mode === 'phone' || mode === 'mixed';
@@ -182,11 +182,11 @@ export function normalizeState(raw) {
       readingTheme: normalizeMode(c.mode || s.mode) === 'html' ? null : captureReadingTheme(c.readingTheme || (raw.themeCatalogVersion === 1 ? resolveTheme : resolveLegacyTheme)(state, normalizeMode(c.mode || s.mode), c.themeId || s.themeId), normalizeMode(c.mode || s.mode)),
       messageCount: Number(c.messageCount) || 0, targetMessages: Number(c.targetMessages) || 0, createdAt: Number(c.createdAt) || Date.now() }));
     assert(new Set(chapters.map(c => c.id)).size === chapters.length, '章节标识重复。');
-    assert(s.mode === 'html' ? chapters.length <= 1 && chapters.every(c => c.mode === 'html') : chapters.every(c => c.mode !== 'html'), 'HTML 作品需独立保存，不支持续写或混合章节。');
+    assert(s.mode === 'html' ? chapters.every(c => c.mode === 'html') : chapters.every(c => c.mode !== 'html'), 'HTML 章节需与作品模式一致。');
     return { id: key, title: text(s.title, 120) || '未命名番外', prompt: text(s.prompt), mode: normalizeMode(s.mode),
       themeId: text(s.themeId, 100), snapshot: s.snapshot && typeof s.snapshot === 'object' ? clone(s.snapshot) : null,
       chapters, categoryIds: strings(s.categoryIds).filter(c => categoryIds.has(c)), tags: strings(s.tags, 100), saved: s.saved === true, syncConflict: s.syncConflict === true,
-      continuationDraft: s.mode === 'html' ? '' : text(s.continuationDraft), continuationMode: s.mode === 'html' ? '' : (() => { const next = s.continuationMode || chapters.at(-1)?.mode || s.mode; return next === 'phone' || next === 'mixed' ? next : 'prose'; })(),
+      continuationDraft: text(s.continuationDraft), continuationMode: s.mode === 'html' ? '' : (() => { const next = s.continuationMode || chapters.at(-1)?.mode || s.mode; return next === 'phone' || next === 'mixed' ? next : 'prose'; })(),
       summaries: list(s.summaries ?? [], 10000, '剧情总结').filter(x => Number.isInteger(x.through) && x.through > 0 && x.through <= chapters.length && x.through % 10 === 0).map(x => {
         assert(typeof x.content === 'string' && x.content.length <= 1000000, '剧情摘要格式或长度不受支持，原资料未覆盖。');
         if (x.kind !== undefined) assert(['segment', 'century'].includes(x.kind) && x.from === x.through - (x.kind === 'segment' ? 9 : 99) && x.from > 0 && (x.kind !== 'century' || x.through % 100 === 0), '剧情摘要区间无效，原资料未覆盖。');
