@@ -294,6 +294,22 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 引号内闭标签不截断', quoted.payload === '{"a":"含 </rdpc-data> 的字符串"}' && quoted.complete);
   const broken = duanpingSplitAuxiliary('正文。\n<rdpc-data>{"paragraphs":[');
   check('[段评] 未闭合按 incomplete 截尾', broken.body.trim() === '正文。' && broken.incomplete && !broken.complete);
+  // 1.4.8：V121 要求块紧跟段落，模型常贴到同一行、忘写闭标签、JSON 里塞裸换行——这些都必须剥干净且不误吃正文
+  const glued = duanpingSplitAuxiliary('第一段。<rdpc-data>{"paragraphs":[{"quote":"第一段。","comments":[{"name":"甲","text":"一","likes":0}]}]}</rdpc-data>\n\n第二段。');
+  check('[段评] 贴段尾的内联块照剥', !glued.body.includes('rdpc-data') && glued.body.includes('第二段。') && glued.payloads.length === 1);
+  const unterminatedTail = duanpingSplitAuxiliary('第一段。\n<rdpc-data>{"paragraphs":[{"quote":"第一段。","comments":[{"name":"甲","text":"一","likes":0}]}]}\n\n第二段。\n\n第三段。');
+  check('[段评] 未闭合块不吃掉后面的正文', unterminatedTail.body.includes('第二段。') && unterminatedTail.body.includes('第三段。') && !unterminatedTail.body.includes('rdpc-data') && unterminatedTail.payloads.length === 1);
+  const dangling = duanpingSplitAuxiliary('第一段。\n\n<!-- <rdpc-data');
+  check('[段评] 断在开标签上不留裸标签', !dangling.body.includes('rdpc-data') && dangling.body.includes('第一段。'));
+  const mention = duanpingSplitAuxiliary('他敲下：<rdpc-data> 这几个字，然后走了。');
+  check('[段评] 正文提到标签字样不被吃', mention.body.includes('这几个字，然后走了。') && !mention.found);
+  const tryMerge = payloads => { try { return duanpingMergeRecords(payloads, null); } catch { return []; } };
+  const fencedBad = tryMerge(['\`\`\`json\n{"paragraphs":[{"quote":"第一段。","comments":[{"name":"甲","text":"换\n行","likes":1},]}]}\n\`\`\`']);
+  check('[段评] 围栏+尾逗号+裸换行能救回', fencedBad.length === 1 && /换/.test(fencedBad[0].comments[0].text));
+  const cutMid = tryMerge(['{"paragraphs":[{"quote":"第一段。","comments":[{"name":"甲","text":"一","likes":0}]},{"quote":"第二段。","comments":[{"name":"乙","text":"二"']);
+  check('[段评] 截断 JSON 保住写完的那处', cutMid.length === 1 && cutMid[0].quote === '第一段。');
+  const loose = duanpingSplitAuxiliary('第一段。\n\n{"paragraphs":[{"quote":"第一段。","comments":[{"name":"甲","text":"一","likes":0}]}]}');
+  check('[段评] 忘写标签的裸数据也能收', loose.found && loose.payloads.length === 1 && !loose.body.includes('paragraphs'));
   const payload = JSON.stringify({ paragraphs: [
     { quote: '他嘴硬说不在意。', occurrence: 1, heat: 30, comments: Array.from({ length: 6 }, (_, i) => ({ name: '读者' + i, text: '评论' + i, likes: i * 3, downvotes: 0, replies: [{ name: '某人', text: '接话', likes: 1 }] })) },
     { quote: '他嘴硬说不在意。', occurrence: 1, heat: 5, comments: [{ name: '路过的读者1', text: '重复锚点', likes: 0 }] },
@@ -385,6 +401,47 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[段评] 不限模式流式与容错同正文', gen.includes("if (mode !== 'phone') onChunk?.(dpShown(") && gen.includes("if (mode !== 'phone' && streamed.trim()"));
   const promptSrc = readFileSync(resolve(import.meta.dirname, '../src/prompt.js'), 'utf8');
   check('[段评] 首节请求也带本次要求', promptSrc.includes("现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}"));
+}
+
+// ---------- L. 1.4.8 章节作用域加前缀时必须认识 CSS 嵌套 ----------
+{
+  const { scopeCss } = await import(src('scope-css.js'));
+  const nested = scopeCss('.mes_text{padding-inline:clamp(10px,2.45cqi,20px);p{margin-block:1em}&::after{content:\'\'}}', '[data-chapter="1"]', ['chapter']);
+  check('[作用域] 嵌套子规则不被当成选择器', nested.includes('p{margin-block:1em}') && nested.includes('&::after{content:\'\'}'));
+  check('[作用域] 函数参数里的逗号不被拆散', nested.includes('clamp(10px,2.45cqi,20px)') && !nested.includes('[data-chapter="1"] 2.45cqi'));
+  check('[作用域] 外层规则照样加章节前缀', nested.includes('[data-chapter="1"] .mes_text{'));
+  const media = scopeCss('@media (max-width:600px){.mes_text{padding:4px}}', '[data-chapter="2"]', ['chapter']);
+  check('[作用域] 条件组里的选择器仍加前缀', media.includes('[data-chapter="2"] .mes_text{'));
+  const kf = scopeCss('@keyframes glow{0%{opacity:0}100%{opacity:1}}.a{animation:glow 2s, fade 1s}', '[data-chapter="3"]', ['chapter']);
+  check('[作用域] 关键帧内部不动且多动画不被拆', kf.includes('0%{opacity:0}') && kf.includes('animation:glow 2s, fade 1s') && kf.includes('[data-chapter="3"] .a{'));
+  const { renderRegexProse } = await import(src('preset-regex.js'));
+  const quoted = renderRegexProse('正文一段。\n\n> 引用一行。\n> 引用第二行。\n\n普通收尾。', [], {}).html;
+  check('[正文] 行首引用渲染成 blockquote', quoted.includes('<blockquote>') && quoted.includes('引用一行。') && !quoted.includes('&gt; 引用'));
+  check('[正文] 普通段落不被误判为引用', quoted.includes('<p class="paragraph">普通收尾。</p>') && quoted.includes('<p class="paragraph">正文一段。</p>'));
+  const notQuote = renderRegexProse('结论 A > 结论 B。', [], {}).html;
+  check('[正文] 行中间的 > 不当引用', !notQuote.includes('<blockquote>') && notQuote.includes('结论 A'));
+  const nativeStory = { title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。', complete: true }] };
+  const nativeHtml = renderReader(nativeStory, { id: 'x', css: '', native: '.mes_text{padding-inline:clamp(10px,2.45cqi,20px)}', tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
+  check('[跟随酒馆] 主题排版不再被强制字号压掉', !nativeHtml.includes('.paragraph{font-size:calc(14px') && nativeHtml.includes('clamp(10px,2.45cqi,20px)'));
+  const plainHtml = renderReader(nativeStory, { id: 'x', css: '', tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
+  check('[内置主题] 无原始皮肤时强制字号照旧', plainHtml.includes('.paragraph{font-size:calc(14px'));
+}
+
+// ---------- M. 1.4.8 结构级皮肤必须真吃到晨计的规则 ----------
+{
+  const chenji = resolve(import.meta.dirname, '../../晨计(1).json');
+  if (!existsSync(chenji)) console.log('SKIP [晨计] 未找到验收用主题文件');
+  else {
+    const { scopeTavernCss } = await import(src('tavern-look.js'));
+    const flat = value => value.replace(/\s+/g, '');
+    const native = scopeTavernCss(JSON.parse(readFileSync(chenji, 'utf8')).custom_css);
+    check('[晨计] 界面部件不再连坐删掉正文字体', flat(native).includes('.mes_text{font-family:var(--ml-display-font)') || flat(native).includes(',.mes_text{font-family:var(--ml-display-font)'));
+    check('[晨计] 正文内缩规则活着', flat(native).includes('padding-inline:clamp(10px,2.45cqi,20px)'));
+    check('[晨计] 嵌套子规则原样保留', /\.mes_text\s*\{[\s\S]*&::after\s*\{/.test(native));
+    const html = renderReader({ title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。\n\n> 引用。', complete: true }] },
+      { id: 'x', css: '', native, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
+    check('[晨计] 阅读页带上了主题的引用块与内缩', html.includes('<blockquote>') && flat(html).includes('padding-inline:clamp(10px,2.45cqi,20px)'));
+  }
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);

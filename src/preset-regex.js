@@ -133,7 +133,15 @@ function cleanMarkup(joined, warnings, scoped) {
 }
 export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken()) {
   const { parts, warnings, scripts, trace } = transformProse(raw, rules, snapshot);
-  const prose = text => text.split(/\n\s*\n/).filter(p => p.trim()).map(p => '<p class="paragraph">' + renderProseInline(p) + '</p>').join('');
+  const prose = text => text.split(/\n\s*\n/).filter(p => p.trim()).map(p => {
+    const lines = p.split('\n');
+    // 整段每行都以 > 开头才算引用块（与酒馆 markdown 一致），主题能把引用画成卡片。
+    if (lines.every(line => /^\s*>/.test(line))) {
+      const inner = lines.map(line => line.replace(/^\s*>\s?/, '')).join('\n');
+      return '<blockquote>' + prose(inner) + '</blockquote>';
+    }
+    return '<p class="paragraph">' + renderProseInline(p) + '</p>';
+  }).join('');
   if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,cards:0,trace};
   const unfence = text => text.replace(/^\s*\x60\x60\x60(?:html)?\s*\n?|\n?\x60\x60\x60\s*$/gi, '');
   const fragments = [], cards = [];

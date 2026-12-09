@@ -38,15 +38,63 @@ function dpHash(value) {
   return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36) + '-' + text.length.toString(36);
 }
 
-// ---------- 拆块（与 Rainday 逐字符同逻辑：引号内的 </rdpc-data> 不算闭标签） ----------
-const AUX_PATTERN = '(^|\\r?\\n|>)[\\t ]*(?:<!--[\\t \\r\\n]*)?<rdpc-data\\b[^>]*(?:>|$)';
+// ---------- 拆块（1.4.8 加固）----------
+// V121 让模型把数据块紧跟在所选段落之后，实际写法五花八门：贴在同一行、忘写闭标签、
+// 断在开标签上、干脆不写标签。这些都剥得掉，但绝不吞掉块后面的正文；引号内的 </rdpc-data> 不算闭标签。
+const AUX_OPEN = /<rdpc-data\b[^>]*>/gi;
+function findJsonObject(text) {
+  const at = text.indexOf('{');
+  if (at === -1) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let i = at; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth === 0) return [at, i + 1]; }
+  }
+  return null;
+}
+// 独占一行、形状正确的裸数据（模型整块忘了打标签）也算附加数据。
+function looseAuxiliary(value) {
+  const hit = /\{\s*"paragraphs"\s*:/.exec(value);
+  if (!hit) return null;
+  const start = hit.index;
+  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  if (!/^[\t ]*(?:```[\t ]*(?:json)?)?[\t ]*$/i.test(value.slice(lineStart, start))) return null;
+  const found = findJsonObject(value.slice(start));
+  if (!found) return null;
+  const end = start + found[1];
+  const tail = /^[\t ]*(?:```[\t ]*)?(?=$|\r?\n)/.exec(value.slice(end));
+  if (!tail) return null;
+  let cutTo = end + tail[0].length;
+  if (value[cutTo] === '\r') cutTo++;
+  if (value[cutTo] === '\n') cutTo++;
+  let cutFrom = lineStart;
+  const fenceLine = /(```[\t ]*(?:json)?[\t \r\n]*)$/i.exec(value.slice(0, lineStart));
+  const fenced = Boolean(fenceLine) || /^[\t ]*```/i.test(value.slice(lineStart, start));
+  if (fenceLine) cutFrom = lineStart - fenceLine[1].length;
+  if (fenced) {
+    const closer = /^```[\t ]*(?:\r?\n|$)/.exec(value.slice(cutTo));
+    if (closer) cutTo += closer[0].length;
+  }
+  const payload = value.slice(start, end);
+  const object = duanpingParseJsonLoose(payload);
+  if (!object || !Array.isArray(object.paragraphs)) return null;
+  if (!object.paragraphs.some(item => item && typeof item.quote === 'string' && Array.isArray(item.comments))) return null;
+  return { body: value.slice(0, cutFrom) + value.slice(cutTo), payload };
+}
 export function duanpingSplitAuxiliary(value) {
   const raw = typeof value === 'string' ? value : '';
-  const starts = new RegExp(AUX_PATTERN, 'gi');
   const payloads = [];
-  let body = '', cursor = 0, found = false, incomplete = false, match;
-  while ((match = starts.exec(raw))) {
-    const start = match.index + match[1].length;
+  let body = '', cursor = 0, found = false, incomplete = false, closedCount = 0, match;
+  AUX_OPEN.lastIndex = 0;
+  while ((match = AUX_OPEN.exec(raw))) {
     const openingEnd = match.index + match[0].length;
     let closed = null, firstClosing = null, quoted = false, escaped = false;
     for (let i = openingEnd; i < raw.length; i++) {
@@ -63,19 +111,104 @@ export function duanpingSplitAuxiliary(value) {
       if (raw[i] === '"') quoted = !quoted;
     }
     if (!closed) closed = firstClosing;
-    found = true;
-    body += raw.slice(cursor, start);
-    if (!closed) { incomplete = true; cursor = raw.length; break; }
-    payloads.push(raw.slice(openingEnd, closed.index).trim());
-    cursor = closed.index + closed.length;
-    if (match[0].includes('<!--')) {
-      const commentEnd = /^[\t \r\n]*-->/.exec(raw.slice(cursor));
-      if (commentEnd) cursor += commentEnd[0].length;
+    const inner = closed ? raw.slice(openingEnd, closed.index) : raw.slice(openingEnd);
+    const before = raw.slice(cursor, match.index);
+    // 独占一行即视为数据块；贴在正文行内时，只有真的带 JSON 才算，免得吃掉故事里提到的字样。
+    const anchored = /(^|[\r\n>])[\t ]*(?:<!--[\t \r\n]*)?$/.test(before);
+    if (!anchored && !/^[\t \r\n]*(?:```[\t ]*(?:json)?[\t \r\n]*)?\{/i.test(inner)) { AUX_OPEN.lastIndex = openingEnd; continue; }
+    const commentOpen = /<!--[\t \r\n]*$/.exec(before);
+    const start = commentOpen ? match.index - commentOpen[0].length : match.index;
+    if (!closed) {
+      const object = findJsonObject(inner);
+      if (!object && !anchored) { AUX_OPEN.lastIndex = openingEnd; continue; }
+      found = true;
+      incomplete = true;
+      body += raw.slice(cursor, start);
+      if (!object) { payloads.push(inner.trim()); cursor = raw.length; break; }
+      // 没写闭标签时只吃掉配得上对的那段 JSON，后面的正文原样留下。
+      payloads.push(inner.slice(object[0], object[1]));
+      cursor = openingEnd + object[1];
+      if (commentOpen) {
+        const commentEnd = /^[\t \r\n]*-->/.exec(raw.slice(cursor));
+        if (commentEnd) cursor += commentEnd[0].length;
+      }
+      AUX_OPEN.lastIndex = cursor;
+      continue;
     }
-    starts.lastIndex = cursor;
+    found = true;
+    closedCount++;
+    body += raw.slice(cursor, start);
+    payloads.push(inner.trim());
+    cursor = closed.index + closed.length;
+    if (commentOpen) {
+      const commentEnd = /^[\t \r\n]*-->/.exec(raw.slice(cursor));
+      if (commentEnd) commentEnd && (cursor += commentEnd[0].length);
+    }
+    AUX_OPEN.lastIndex = cursor;
+  }
+  // 回复正好断在开标签上：独占一行的残留标签也吃掉，不让它漏在屏幕上。
+  const dangling = /<rdpc-data\b[^>]*$/i.exec(raw.slice(cursor));
+  if (dangling && /(^|[\r\n>])[\t ]*(?:<!--[\t \r\n]*)?$/.test(raw.slice(cursor, cursor + dangling.index))) {
+    found = true;
+    incomplete = true;
+    body += raw.slice(cursor, cursor + dangling.index);
+    cursor = raw.length;
   }
   body += raw.slice(cursor);
-  return { body, found, payload: payloads[payloads.length - 1] ?? null, payloads, complete: payloads.length > 0, incomplete };
+  if (!payloads.length) {
+    const loose = looseAuxiliary(raw);
+    if (loose) { body = loose.body; payloads.push(loose.payload); found = true; closedCount++; }
+  }
+  return { body, found, payload: payloads[payloads.length - 1] ?? null, payloads, complete: closedCount > 0, incomplete };
+}
+function stripFence(text) {
+  return text.trim().replace(/^```[\t ]*(?:json)?[\t \r\n]*/i, '').replace(/[\t \r\n]*```$/, '').trim();
+}
+function repairJsonText(text) {
+  let result = '', inString = false, escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) { result += ch; escaped = false; continue; }
+    if (inString && ch === '\\') { result += ch; escaped = true; continue; }
+    if (ch === '"') { inString = !inString; result += ch; continue; }
+    // 只在字符串外修形：评论正文里的 ",]" 之类的字符原样保留。
+    if (!inString && ch === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) continue;
+    if (inString && (ch === '\n' || ch === '\r' || ch === '\t')) { result += ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : '\\t'; continue; }
+    result += ch;
+  }
+  return result;
+}
+// 回复被截断时，把已经写完的那几处段评抠出来，别整楼作废。
+function salvageTruncated(text) {
+  const marker = text.indexOf('"paragraphs"');
+  if (marker === -1) return null;
+  const bracket = text.indexOf('[', marker);
+  if (bracket === -1) return null;
+  const items = [];
+  let depth = 0, inString = false, escaped = false, itemStart = -1;
+  for (let i = bracket + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{') { if (depth === 0) itemStart = i; depth++; continue; }
+    if (ch === '}') { depth--; if (depth === 0 && itemStart !== -1) { items.push(text.slice(itemStart, i + 1)); itemStart = -1; } continue; }
+    if (ch === ']' && depth === 0) break;
+  }
+  if (!items.length) return null;
+  try { return JSON.parse('{"paragraphs":[' + items.join(',') + ']}'); } catch (_) { return null; }
+}
+export function duanpingParseJsonLoose(raw) {
+  const text = stripFence(typeof raw === 'string' ? raw : '');
+  if (!text) return null;
+  try { return JSON.parse(text); } catch (_) {}
+  const repaired = repairJsonText(text);
+  try { return JSON.parse(repaired); } catch (_) {}
+  return salvageTruncated(repaired);
 }
 
 // ---------- 解析（数量上限、读者名兜底、按点赞排序、热度下限=条数） ----------
@@ -83,10 +216,11 @@ export function duanpingParsePayload(raw, limits = null) {
   if (typeof raw !== 'string' || raw.length > 200000) throw new Error('本次段评数据不完整或过长，正文已保留。');
   const pointsLimit = dpCountRange(limits?.pointRange, { min: 1, max: COUNT_MAX }).max;
   const commentsLimit = dpCountRange(limits?.commentRange, { min: 1, max: COUNT_MAX }).max;
-  const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const text = stripFence(raw);
   let object;
-  try { object = JSON.parse(text); } catch (_) { throw new Error('本次附加段评不是有效 JSON，正文已保留。'); }
-  if (!object || !Array.isArray(object.paragraphs)) throw new Error('本次附加段评缺少 paragraphs 列表，正文已保留。');
+  try { object = JSON.parse(text); } catch (_) { object = duanpingParseJsonLoose(raw); }
+  if (!object) throw new Error('本次附加段评不是有效 JSON，正文已保留。');
+  if (!Array.isArray(object.paragraphs)) throw new Error('本次附加段评缺少 paragraphs 列表，正文已保留。');
   const used = new Set(), usedNames = new Set();
   const fallbackNames = ['阿困', '退堂鼓十级选手', '碗先别收', '橘子汽水', '嘴硬医保报销吗', '小周', '夜宵还没来', '已读但乱回', '芋泥', '被窝驻外大使', '这个班非上不可吗', '饭饭', '装死但在线', '三点半', '别管我我有病假', '咕咕'];
   function readerName(value) {

@@ -21,9 +21,14 @@ export function scopeCss(css, root, rootClasses = []) {
       buffer = '';
       const atRule = prelude.startsWith('@');
       const keyframes = atRule && /keyframes/i.test(prelude);
-      const innerKeyframes = !atRule && frame.some(item => item.keyframes);
-      frame.push({ keyframes });
-      out += (atRule || innerKeyframes ? prelude : mapSelector(prelude)) + '{';
+      const innerKeyframes = frame.some(item => item.keyframes);
+      // 嵌套在样式规则里的前缀是相对父规则写的（&::after、p、> :first-child），
+      // 浏览器自己会解析。这里再插根选择器会把 & 组合符写废，还会把上一段声明
+      // （如 clamp(10px,2.45cqi,20px)）当成选择器按逗号切开，整条规则直接作废。
+      const nested = frame.some(item => item.style);
+      frame.push({ style: !atRule, keyframes });
+      const head = atRule || innerKeyframes || nested ? prelude.replace(/:scope\b/g, root) : mapSelector(prelude);
+      out += head + '{';
       continue;
     }
     if (ch === '}') {

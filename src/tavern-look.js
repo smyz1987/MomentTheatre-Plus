@@ -574,8 +574,25 @@ export function scopeTavernCss(css, limit = 26000) {
 
 const CHROME_SELECTOR = /\.avatar|\bavatar\b|swipe_|textarea|\bbutton\b|mes_edit|extraMesButtonsHint|mesIDDisplay|tokenCounter|mes_timer|\.name_text/i;
 
+// 选择器列表按逗号拆，但括号/方括号/引号内的逗号不算分隔（:is(a,b) 是一个整体）。
+function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0, quote = '', buffer = '';
+  for (const ch of selector) {
+    if (quote) { buffer += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; buffer += ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth) { parts.push(buffer); buffer = ''; continue; }
+    buffer += ch;
+  }
+  parts.push(buffer);
+  return parts;
+}
+
 // 酒馆聊天区的按钮、头像、编辑框、楼层号在阅读区本来就不存在，留着只会把 CSS 撑爆、
-// 触发长度截断把真正的正文装饰挤掉。这里整条丢掉这些界面部件的规则。
+// 触发长度截断把真正的正文装饰挤掉。这里只摘掉界面部件那几条选择器：
+// 主题常把 html, body, textarea, .mes_text 写在同一条里，整条扔会把正文排版一起扔了。
 function dropChatChrome(css) {
   let out = '', i = 0;
   while (i < css.length) {
@@ -588,7 +605,8 @@ function dropChatChrome(css) {
       if (ch === '{') depth++;
       else if (ch === '}') { depth--; if (!depth) break; }
     }
-    if (!CHROME_SELECTOR.test(selector)) out += selector + css.slice(open, end + 1);
+    const kept = splitSelectorList(selector).filter(part => part.trim() && !CHROME_SELECTOR.test(part));
+    if (kept.length) out += kept.join(',') + css.slice(open, end + 1);
     i = end + 1;
   }
   return out;
