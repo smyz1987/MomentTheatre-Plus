@@ -590,6 +590,45 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     () => tavernFontSize('17px') === '17px'));
 }
 
+// ---------- R. 1.4.17 正文按酒馆口径落地：能排版的排版、空壳的擦壳、脚本样式整段拿掉 ----------
+{
+  const { renderRegexProse } = await import(src('preset-regex.js'));
+  const naked = html => /&lt;\s*\/?\s*[a-z][a-z0-9_-]{1,24}[^&]*&gt;/i.test(html);
+
+  const a = renderRegexProse('他说。<em>兔子另有打算。</em>没回头。', [], {}, 1);
+  check('[正文落地] 行内强调真渲染成斜体', a.html.includes('<em>兔子另有打算。</em>') && !naked(a.html));
+
+  const b = renderRegexProse('第一行<br>第二行<br/>第三行', [], {}, 1);
+  check('[正文落地] 换行标签真换行', b.html.includes('<br>') && !naked(b.html));
+
+  const c = renderRegexProse('前文<div class="note">分段内容</div>后文', [], {}, 1);
+  check('[正文落地] 块级空壳擦掉、文字留下', c.html.includes('分段内容') && c.html.includes('前文') && !naked(c.html));
+
+  const d = renderRegexProse('样式<style>body{color:red}</style>收尾', [], {}, 1);
+  check('[正文落地] 样式连内容一起拿掉', !d.html.includes('color:red') && d.html.includes('收尾'));
+
+  const e = renderRegexProse('脚本<script>alert(1)</script>收尾', [], {}, 1);
+  check('[正文落地] 脚本连内容一起拿掉', !e.html.includes('alert(1)') && e.html.includes('收尾'));
+
+  const f = renderRegexProse('图<img src="https://x.test/a.png"><a href="https://x.test">链接字</a>收尾', [], {}, 1);
+  check('[正文落地] 图文链接不发起请求，只留文字', !f.html.includes('x.test') && f.html.includes('链接字') && !naked(f.html));
+
+  const g = renderRegexProse('带色<span style="color:red">红字</span>与<b class="x">粗</b>', [], {}, 1);
+  check('[正文落地] 行内标签的样式属性保留', g.html.includes('<span style="color:red">红字</span>') && g.html.includes('<b class="x">粗</b>'));
+
+  const h = renderRegexProse('危险<span onclick="steal()" style="background:url(javascript:1)">字</span>', [], {}, 1);
+  check('[正文落地] 事件与 javascript 属性不放行', !h.html.includes('onclick') && !h.html.includes('javascript') && h.html.includes('字'));
+
+  const i = renderRegexProse('命令 `<em>原样</em>` 结束', [], {}, 1);
+  check('[正文落地] 反引号里的标签仍按文字显示', i.html.includes('&lt;em&gt;') && i.html.includes('结束'));
+
+  const j = renderRegexProse('**加粗** 与 *斜体* 不受影响', [], {}, 1);
+  check('[正文落地] markdown 语法照常', j.html.includes('<strong>加粗</strong>') && j.html.includes('<em>斜体</em>'));
+
+  const k = renderRegexProse('<scene_title>雨夜</scene_title>\n\n<content>正文。</content>', [{ id: 'k', scriptName: '场景', findRegex: '<scene_title>([\\s\\S]*?)</scene_title>', replaceString: '<div class="scene">$1</div>', placement: [2] }], {}, 1);
+  check('[正文落地] 剥离仍在正则之后，容器美化不受影响', k.html.includes('雨夜') && !naked(k.html) && k.html.includes('正文。'));
+}
+
 // ---------- Q. 1.4.16 插件格式标签在卡片/片段里活下来（白名单放在净化层，不在正文层） ----------
 {
   const { renderRegexProse } = await import(src('preset-regex.js'));
@@ -633,7 +672,7 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[未知标签] 阅读管线不再给正文传保留名单', !keepSrc.includes('keepTags'));
 
   const d = renderRegexProse('第一行<br>第二行', [], {}, 1);
-  check('[未知标签] 已知 HTML 标签维持原有转义显示', d.html.includes('&lt;br&gt;'));
+  check('[未知标签] 已知 HTML 标签按排版落地，不再印尖括号', d.html.includes('<br>') && !d.html.includes('&lt;br'));
 
   const e = renderRegexProse('a < b 且 3<5>2 成立', [], {}, 1);
   check('[未知标签] 比较号与数学式不被当标签', /a\s*&lt;|a </.test(e.html) && e.html.includes('成立'));

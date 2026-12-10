@@ -36,11 +36,12 @@ export function stripDefaultFilters(text) {
   }
   return out;
 }
-// 酒馆渲染的最后一步是 DOMPurify：未知标签整个摘掉、里面的文字留下。阅读区过去把正文
-// 整体转义，于是 <content>、<slate>、<scene_title> 这类预设容器标签在番外里露出尖括号
-// （他 3077 条真实消息里 49.4% 受影响）。这一步必须放在正则跑完之后，否则预设用来匹配
-// 容器标签的美化会整批失效。这里也没有“保留名单”：正文走 MarkdownIt html:false，
-// 留下来的标签只会变成尖括号文字；中插卡片的归一化在分节阶段就做完了，轮不到这一步。
+// 正文走 MarkdownIt html:false，任何标签都会被转义成尖括号文字印在屏幕上；酒馆那边
+// 是 DOMPurify 真渲染。1.4.17 按酒馆的分工把正文分成三类（这一步在所选正则跑完之后，
+// 预设用来匹配 <scene_title>／<Slate> 这类容器的美化不受影响）：
+//   能排版的行内标签 → 还原成真标签（斜体、粗体、换行、行内样式都生效）
+//   只剩个壳的块级／媒体标签 → 擦掉标记、文字留下（不发图片与外链请求）
+//   脚本与样式这类“内容也是代码”的裸文本元素 → 连内容一起拿掉
 export const KNOWN_TAGS = new Set([...sanitizeHtml.defaults.allowedTags,
   'html', 'head', 'body', 'main', 'br', 'wbr', 'button', 'input', 'textarea', 'select', 'option', 'optgroup', 'label',
   'fieldset', 'legend', 'progress', 'meter', 'output', 'style', 'script', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse',
@@ -49,6 +50,53 @@ export const KNOWN_TAGS = new Set([...sanitizeHtml.defaults.allowedTags,
 export function hideUnknownTags(text) {
   return String(text ?? '').replace(/<\/?\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\b[^>]*>/g, (whole, name) =>
     KNOWN_TAGS.has(name.toLowerCase()) ? whole : '');
+}
+const RAW_DROP = 'script|style|title|textarea|xmp|noembed|noframes|plaintext';
+const INLINE_TAGS = new Set('em i b strong u s del ins mark small sub sup span font time abbr cite q big var kbd samp'.split(' '));
+const PLACE = '\u0003';
+const SAFE_ATTR_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,32}$/;
+function cleanAttrs(raw) {
+  const attrs = [];
+  for (const pair of String(raw).matchAll(/([a-zA-Z][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')|([a-zA-Z][a-zA-Z0-9_-]+)/g)) {
+    const key = (pair[1] || pair[4] || '').toLowerCase();
+    if (!SAFE_ATTR_NAME.test(key) || !['class', 'id', 'style', 'title'].includes(key)) continue;
+    const value = (pair[2] ?? pair[3] ?? '').replace(/[<>"'`\u0000-\u0008]/g, '');
+    if (key === 'style') { try { const css = safeCss(value, 'declarationList', false, null).replace(/"/g, ''); if (css) attrs.push(`style="${css}"`); } catch { /* 坏样式丢掉，标签本身留着 */ } continue; }
+    if (/^(javascript|data|vbscript):/i.test(value.trim())) continue;
+    attrs.push(`${key}="${value}"`);
+  }
+  return attrs.length ? ' ' + attrs.join(' ') : '';
+}
+// 标签要在 markdown 之前摘出来占位：prose.js 会把成对引号包成 <q class="prose-quote">，
+// 渲染之后再还原就永远匹配不到带属性的标签；块级标签也避免把属性文字留在正文里。
+// 只还原「这一段里配对了」的行内标签，落单的开标签会毁掉整段结构，宁可不还原。
+function holdProseTags(text) {
+  const held = [];
+  const source = String(text ?? '').replace(/[\u0002\u0003]/g, '');
+  // 反引号里写标签是「我就想显示这个标签」：整段摘出来，最后单独按原样渲染。
+  const code = [];
+  const shielded = source.replace(/(`{1,3})[\s\S]*?\1/g, whole => { code.push(whole); return '\u0004' + (code.length - 1) + '\u0004'; });
+  const pairs = new Map();
+  for (const m of shielded.matchAll(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9_-]{0,24})(\s[^<>]*)?>/g)) {
+    const name = m[2].toLowerCase();
+    const rec = pairs.get(name) || [0, 0];
+    if (m[1]) rec[1]++; else rec[0]++;
+    pairs.set(name, rec);
+  }
+  const keep = html => { held.push(html); return PLACE + (held.length - 1) + PLACE; };
+  const out = shielded
+    .replace(new RegExp('<(' + RAW_DROP + ')\\b[^>]*>[\\s\\S]*?</\\1\\s*>', 'gi'), '')
+    .replace(new RegExp('<(' + RAW_DROP + ')\\b[^>]*>', 'gi'), '')
+    .replace(/<\s*br\s*\/?\s*>/gi, () => keep('<br>'))
+    .replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9_-]{0,24})(\s[^<>]*)?>/g, (whole, slash, rawName, rawAttrs) => {
+      const name = rawName.toLowerCase();
+      const rec = pairs.get(name) || [0, 0];
+      if (!INLINE_TAGS.has(name) || rec[0] !== rec[1] || rec[0] === 0) return '';
+      return slash ? keep(`</${name}>`) : keep(`<${name}${cleanAttrs(rawAttrs)}>`);
+    });
+  return { text: out, finish: html => html
+    .replace(/\u0004(\d+)\u0004/g, (_, index) => renderProseInline(code[Number(index)] ?? ''))
+    .replace(new RegExp(PLACE + '(\\d+)' + PLACE, 'g'), (_, index) => held[Number(index)] ?? '') };
 }
 export function compileRegex(expression) {
   const source = String(expression || '');
@@ -298,7 +346,9 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
       const inner = lines.map(line => line.replace(/^\s*>\s?/, '')).join('\n');
       return '<blockquote>' + prose(inner) + '</blockquote>';
     }
-    return '<p class="paragraph">' + renderProseInline(hideUnknownTags(p)) + '</p>';
+    // 顺序：未知标签剥壳 → 行内标签摘出占位（脚本样式整段拿掉、<br> 记成换行）→ markdown 渲染 → 占位放回。
+    const held = holdProseTags(hideUnknownTags(p));
+    return '<p class="paragraph">' + held.finish(renderProseInline(held.text)) + '</p>';
   }).join('');
   if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,notes:[...new Set(notes)],cards:0,trace};
   const unfence = text => text.replace(/^\s*\x60\x60\x60(?:html)?\s*\n?|\n?\x60\x60\x60\s*$/gi, '');
