@@ -535,6 +535,25 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const plainDoc = (plain.html.match(/srcdoc="([^"]*)"/) || [, ''])[1];
   const plainDir = (plainDoc.match(/script-src([\s\S]*?)style-src/) || [, ''])[1];
   check('[普通卡片] CSP 没有被顺手放宽', !plainDir.includes('https:') && !plainDir.includes('unsafe-eval') && !/media-src/.test(plainDoc));
+
+  const evilStyle = { ...panel(DOT), replaceString: '<div><style>.x{color:$1}</style><p>固定文本</p></div>' };
+  const j = renderRegexProse('<面板>a</style><img src=x onerror=alert(1)><b>尾巴</b></面板>', [evilStyle], {}, 1);
+  check('[样式语境] 捕获里的 </style> 冲不出样式块', !/<img|<b/i.test(j.html) && !j.html.includes('\u0001'));
+
+  const k = transformProse('<面板>a</style><img src=x></面板>', [{ ...panel(DOT), replaceString: '<div><style>.x{color:$1}</style><script>const t=\'$1\';</script></div>' }]);
+  check('[样式语境] 样式里抹掉尖括号、脚本里仍是原文', !/<style>[^<]*(<img|<b)/.test(k.parts[0].text) && k.scripts[0].code.includes('\\u003c/style>'));
+
+  const l = renderRegexProse('<面板>正文</面板>', [{ ...panel(DOT), replaceString: '<div><style>.x{color:red}</style><p>$1</p></div>' }], {}, 1);
+  check('[样式语境] 无捕获的样式块与正文照旧', l.html.includes('.x{color:red}') && l.html.includes('正文'));
+
+  const m = renderRegexProse('<面板>红;color:blue</面板>', [{ ...panel(DOT), replaceString: '<div data-note="$1"><style>.x{color:$1}</style></div>' }], {}, 1);
+  check('[样式语境] 属性位的捕获不受影响', /data-note="红;color:blue"/.test(m.html));
+
+  const n2 = renderRegexProse('<面板><style>.a{color:red}<p>被吞的正文</p></面板>', [{ ...panel(DOT), replaceString: '<div><p>$1</p></div>' }], {}, 1);
+  check('[样式语境] 捕获里未闭合的 style 不再吞掉后面正文', n2.html.includes('被吞的正文') && !n2.html.includes('\u0001'));
+
+  const o5 = renderRegexProse('<面板><style>.a{color:red}</style><p>配对正文</p></面板>', [{ ...panel(DOT), replaceString: '<div><p>$1</p></div>' }], {}, 1);
+  check('[样式语境] 配对正常的捕获不受影响', o5.html.includes('配对正文'));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);

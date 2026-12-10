@@ -136,7 +136,7 @@
 
 正文阅读先移除大小写不敏感的 think／thinking／cot 标签块和多行 HTML 注释，再顺序匹配所选正则。未闭合的默认思考／注释块隐藏至结尾。支持裸表达式和 /pattern/flags、编号与命名捕获、$0、$&、{{match}}、trimStrings；宏只支持 char、user、newline、noop，并处理 substituteRegex 的替换／转义模式。不执行 EJS、变量脚本或其他未知宏；不声称完整兼容复杂预设生态。无效规则只记录并显示错误，其他规则与原文保留。
 
-正则替换产生的 HTML 用 sanitize-html 白名单清理，CSS 经 css-tree 检查并限定到各自 `.preset-markup[data-regex-block]`；规则自带的状态栏、小手机、选单类卡片额外放行 button／input／select／option／label／textarea／br／svg 及其展示属性（事件属性、javascript: 地址、外链脚本仍被剥离），否则控件与隐藏数据节点会被整段吃掉。样式表按顶层块逐条校验：@import 外链字体表与解析不了的规则只丢自己那一条，其余样式保留。模型未经过规则转换的 HTML 仍转义成文字。阅读 iframe 和独立正文导出均使用相同的无脚本内容安全策略。第三方依赖已内置，不需酒馆服务器安装 npm 包；本地重建依赖需 Node 22.12 及以上。
+正则替换产生的 HTML 用 sanitize-html 白名单清理，CSS 经 css-tree 检查并限定到各自 `.preset-markup[data-regex-block]`；规则自带的状态栏、小手机、选单类卡片额外放行 button／input／select／option／label／textarea／br／svg 及其展示属性（事件属性、javascript: 地址、外链脚本仍被剥离），否则控件与隐藏数据节点会被整段吃掉。样式表按顶层块逐条校验：@import 外链字体表与解析不了的规则只丢自己那一条，其余样式保留。替换模板里的 `<style>` 块与 `<script>` 一样在注入捕获前摘出，捕获内容按 CSS 语境处理，带 `</style>` 的模型文本冲不出样式块；捕获里未配对的裸文本开标签（style／textarea／title／xmp／iframe）会被转义，不再吞掉后续正文。模型未经过规则转换的 HTML 仍转义成文字。阅读 iframe 和独立正文导出均使用相同的无脚本内容安全策略。第三方依赖已内置，不需酒馆服务器安装 npm 包；本地重建依赖需 Node 22.12 及以上。
 
 正文 sourceContent 保留完整生成回复（含标题标签、草稿与思考），正文编辑保存后 content 直接保存完整输入，显示由规则派生，过滤不改持久化或备份。现有生成字数／续写／总结逻辑未改为“过滤后内容”。章节保存 readingRegex 快照，后续改规则不重写旧作品；升级前已丢失的原文无法补回。
 

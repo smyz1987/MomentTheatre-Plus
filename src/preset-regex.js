@@ -149,7 +149,20 @@ export function transformProse(raw, rules = [], snapshot = {}) {
           const script = {id:cardToken(),code:fillScript(code, resolve), ...(type ? {type} : {})}; ownScripts.push(script); scripts.push(script);
           return '<span data-regex-script="' + script.id + '"></span>';
         });
-        const replacement = template.replace(TOKEN, token => resolve(token) ?? token);
+        // 样式块要像脚本一样在注入捕获前摘出来：捕获里的 </style> 会提前关掉样式，
+        // 把后面的模型文字当成 HTML 渲染。摘出后按 CSS 语境注入（尖括号与 & 直接抹掉）。
+        const guard = '\u0001style-';
+        const styles = [];
+        const shielded = template.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, block => {
+          styles.push(block); return guard + (styles.length - 1) + '\u0001';
+        });
+        const cssSafe = value => String(value).replace(/[<>&]/g, '');
+        let replacement = shielded.replace(TOKEN, token => {
+          const value = resolve(token);
+          return value === undefined ? token : balanceRawText(value);
+        });
+        replacement = replacement.replace(new RegExp(guard.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&') + '(\\d+)\\u0001', 'g'), (_, index) =>
+          styles[Number(index)].replace(TOKEN, token => { const value = resolve(token); return value === undefined ? token : cssSafe(value); }));
         const html = /<\/?[a-z][\s\S]*?>/i.test(rule.replaceString) || sliceSegments(parts, offset, offset + args[0].length).some(p => p.html);
         const inherited = sliceSegments(parts, offset, offset + args[0].length).find(p => p.card);
         const card = inherited?.card || (ownScripts.length ? cardToken() : undefined);
@@ -200,6 +213,21 @@ function renderCss(css, context, scoped) {
     if (node.type === 'Url' && !/^https?:\/\//i.test(node.value) && !/^data:(?:image|font)\/[\w.+-]+;base64,/i.test(node.value)) throw new Error('样式图片／字体需要 HTTP(S) 直链');
   });
   const result = generate(tree); if (/<\/style/i.test(result)) throw new Error('不支持的样式结束标记'); return result;
+}
+// 捕获内容按 ST 语义是「可以带 HTML」的，但没配对的裸文本开标签（<style>、<textarea>、
+// <title>、<xmp>、<iframe>…）会让解析器把后面的正文全吞成样式文本， reader 上直接少一段。
+// 所以只把「没有闭标签」的那几个开标签的 < 转成实体，配对正常的原样放行。
+const RAW_TEXT = ['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'];
+function balanceRawText(value) {
+  let out = String(value);
+  for (const tag of RAW_TEXT) {
+    const opens = [...out.matchAll(new RegExp('<' + tag + '\\b[^>]*/?>', 'gi'))];
+    const closes = (out.match(new RegExp('</' + tag + '\\s*>', 'gi')) || []).length;
+    const stray = opens.slice(closes).map(match => match.index);
+    if (!stray.length) continue;
+    out = [...out].map((ch, i) => stray.includes(i) ? '&lt;' : ch).join('');
+  }
+  return out;
 }
 export function safeCss(css, context = 'stylesheet', scoped = true, notes = null) {
   if (css.length > 400000 || /<\/style|expression\s*\(/i.test(css)) throw new Error('美化样式包含不支持的内容');
