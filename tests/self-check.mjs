@@ -590,5 +590,32 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     () => tavernFontSize('17px') === '17px'));
 }
 
+// ---------- P. 1.4.15 未知标签按酒馆口径剥掉（正则之后、剥标记不剥字） ----------
+{
+  const { renderRegexProse, hideUnknownTags, KNOWN_TAGS } = await import(src('preset-regex.js'));
+  const naked = html => /&lt;\s*\/?\s*[a-z][a-z0-9_-]{1,24}[^&]*&gt;/i.test(html);
+  const a = renderRegexProse('<content>\n\n正文一句。\n\n</content>', [], {}, 1);
+  check('[未知标签] 不再以文字露出且文字保留', a.html.includes('正文一句') && !naked(a.html));
+
+  const rule = { id: 's', scriptName: '场景标题', findRegex: '<scene_title>([\\s\\S]*?)</scene_title>', replaceString: '<div class="scene">$1</div>', placement: [2] };
+  const b = renderRegexProse('<scene_title>雨夜</scene_title>\n\n<content>正文。</content>', [rule], {}, 1);
+  check('[未知标签] 剥离发生在正则之后，容器标签美化不被打断', b.html.includes('class="scene"') && b.html.includes('雨夜') && !b.html.includes('&lt;content&gt;'));
+
+  const c = renderRegexProse('<orange>卡片内容</orange>', [], {}, 1, undefined, { keepTags: new Set(['orange']) });
+  check('[未知标签] 已登记的中插卡片标签不被剥', c.html.includes('orange'));
+
+  const d = renderRegexProse('第一行<br>第二行', [], {}, 1);
+  check('[未知标签] 已知 HTML 标签维持原有转义显示', d.html.includes('&lt;br&gt;'));
+
+  const e = renderRegexProse('a < b 且 3<5>2 成立', [], {}, 1);
+  check('[未知标签] 比较号与数学式不被当标签', /a\s*&lt;|a </.test(e.html) && e.html.includes('成立'));
+
+  const f = renderRegexProse('<status bar="1">心情很好</status>', [], {}, 1);
+  check('[未知标签] 带属性的未知标签整体剥掉', f.html.includes('心情很好') && !f.html.includes('&lt;status'));
+
+  check('[未知标签] 白名单含正文常用标签', KNOWN_TAGS.has('br') && KNOWN_TAGS.has('div') && KNOWN_TAGS.has('svg') && !KNOWN_TAGS.has('content') && !KNOWN_TAGS.has('slate'));
+  check('[未知标签] 幂等：再剥一次不变', hideUnknownTags(hideUnknownTags('<content>文</content><br>'), new Set()) === hideUnknownTags('<content>文</content><br>', new Set()));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -16,7 +16,7 @@ export const MIXED_HTML_PLACEHOLDER = '（此处是一张已渲染的网页卡�
 
 // 目前确认会产出 HTML 板块的只有「中插随机html」那本世界书，它统一用 <orange> 包裹。
 // 这里只认这一个自定义标签，避免把别的世界书里的 <ch1>、<bqb>、<status> 之类文字容器误当卡片。
-const CUSTOM_CARD_TAGS = new Set(['orange']);
+export const CUSTOM_CARD_TAGS = new Set(['orange']);
 const CUSTOM_TAG_SRC = [...CUSTOM_CARD_TAGS].map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 const HTML_TAG_RE = /<(div|span|table|style|section|p|ul|ol|img|br|a|h1|h2|h3|strong|em|center|svg)\b/i;
 export function normalizeCustomCards(content, passes = 2) {

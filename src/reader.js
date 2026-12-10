@@ -9,7 +9,7 @@ import { scopeCss } from './scope-css.js';
 import { renderRegexProse, stripDefaultFilters } from './preset-regex.js';
 import { emptyProseIssue, originalProse } from './prose-diagnostics.js';
 import { effectiveFont, tavernFontLinks, tavernFontFaces, tavernFontFamily, tavernFontSize } from './tavern-look.js';
-import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, normalizeLeakedHtml, customCardResidue, MIXED_CAPS } from './mixed-format.js';
+import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, normalizeLeakedHtml, customCardResidue, CUSTOM_CARD_TAGS, MIXED_CAPS } from './mixed-format.js';
 import { validReadingSize } from './themes.js';
 
 // 阅读区里 CSS 的 background-image 拿不到酒馆美化的装饰图（沙箱文档会忽略这类外部/内联图），
@@ -307,7 +307,7 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
           bookCards++; chapterRendered++; cards++;
           return `<div class="mixed-card">${cardFrame(html, '', [], nonce, cardToken(), '网页卡片', cardScripts ? { scripts: true } : {})}</div>`;
         }
-        const rendered = renderRegexProse(segment.text, chapter.readingRegex, story.snapshot || {}, n, nonce);
+        const rendered = renderRegexProse(segment.text, chapter.readingRegex, story.snapshot || {}, n, nonce, { keepTags: CUSTOM_CARD_TAGS });
         cards += rendered.cards || 0;
         if (rendered.notes?.length) onWarnings?.(rendered.notes);
         if (rendered.warnings.length) { onWarnings?.(rendered.warnings); return rendered.html + rendered.warnings.map(w => `<p class="diagnostic">${escapeHtml(w)}</p>`).join(''); }
@@ -327,7 +327,7 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
       }
       catch (error) { content = `<p class="diagnostic">${escapeHtml(error.message)}</p>`; }
     } else {
-      const rendered = renderRegexProse(chapter.content, chapter.readingRegex, story.snapshot || {}, n, nonce);
+      const rendered = renderRegexProse(chapter.content, chapter.readingRegex, story.snapshot || {}, n, nonce, { keepTags: CUSTOM_CARD_TAGS });
       cards += rendered.cards || 0;
       content = rendered.html;
       const issue = emptyProseIssue(chapter, rendered);

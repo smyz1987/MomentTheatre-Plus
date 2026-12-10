@@ -36,6 +36,20 @@ export function stripDefaultFilters(text) {
   }
   return out;
 }
+// 酒馆渲染的最后一步是 DOMPurify：未知标签整个摘掉、里面的文字留下。阅读区过去把正文
+// 整体转义，于是 <content>、<slate>、<scene_title> 这类预设容器标签在番外里露出尖括号
+// （他 3077 条真实消息里 49.4% 受影响）。这一步必须放在正则跑完之后，否则预设用来匹配
+// 容器标签的美化会整批失效；已登记的中插卡片标签由 keepTags 传入，不参与剥离。
+export const KNOWN_TAGS = new Set([...sanitizeHtml.defaults.allowedTags,
+  'html', 'head', 'body', 'main', 'br', 'wbr', 'button', 'input', 'textarea', 'select', 'option', 'optgroup', 'label',
+  'fieldset', 'legend', 'progress', 'meter', 'output', 'style', 'script', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse',
+  'line', 'polyline', 'polygon', 'defs', 'use', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'tspan',
+  'video', 'source', 'track', 'iframe', 'object', 'embed', 'noscript', 'link', 'meta', 'title', 'template']);
+export function hideUnknownTags(text, keepTags) {
+  const keep = keepTags instanceof Set ? keepTags : new Set(Array.isArray(keepTags) ? keepTags : []);
+  return String(text ?? '').replace(/<\/?\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\b[^>]*>/g, (whole, name) =>
+    KNOWN_TAGS.has(name.toLowerCase()) || keep.has(name.toLowerCase()) ? whole : '');
+}
 export function compileRegex(expression) {
   const source = String(expression || '');
   if (!source) throw new Error('表达式为空');
@@ -261,7 +275,7 @@ function cleanMarkup(joined, warnings, notes, scoped, widgets = false) {
   });
   return {content, css:styles.join('\n')};
 }
-export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken()) {
+export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken(), options = {}) {
   const { parts, warnings, notes, scripts, trace } = transformProse(raw, rules, snapshot);
   const prose = text => text.split(/\n\s*\n/).filter(p => p.trim()).map(p => {
     const lines = p.split('\n');
@@ -270,7 +284,7 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
       const inner = lines.map(line => line.replace(/^\s*>\s?/, '')).join('\n');
       return '<blockquote>' + prose(inner) + '</blockquote>';
     }
-    return '<p class="paragraph">' + renderProseInline(p) + '</p>';
+    return '<p class="paragraph">' + renderProseInline(hideUnknownTags(p, options.keepTags)) + '</p>';
   }).join('');
   if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,notes:[...new Set(notes)],cards:0,trace};
   const unfence = text => text.replace(/^\s*\x60\x60\x60(?:html)?\s*\n?|\n?\x60\x60\x60\s*$/gi, '');
