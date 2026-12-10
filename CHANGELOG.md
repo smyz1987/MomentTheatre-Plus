@@ -1,3 +1,8 @@
+# 1.4.13 · 2026-12-10
+
+- **修「跟随酒馆（晨计）时头图压在正文上、标题区糊成一团」**：晨计把头图留白写成 `#chat .mes[is_user="false"]:has(.mes_reasoning_details[data-state="none"]) .mes_text { padding-block-start: … }`，而阅读区的结构皮肤只有 `.tavern-chat > .mes > .mes_block > .mes_text`，**既没有 `is_user` 属性，也没有思维链节点**，`:has()` 判定失败 → 整条留白规则不生效 → 主题的头图装饰直接盖在第一段上。现在结构里补上 `is_user="false"` 与 `<div class="mes_reasoning_details" data-state="none">`，并给这个占位加 `display:none!important`（`display:none` 仍参与 `:has()` 匹配，不会显形）。同时确认没有重复补偿：阅读区不会再叠加 `.chapter{padding-top:…}`。
+- 自检扩到 215 项（新增：主题确实以 is_user + 思维链标记为条件、阅读区结构带上了这两个标记、占位不显形）。
+
 # 1.4.12 · 2026-12-10
 
 - **搜索框改成常驻 + 吸顶**（手机端反馈：「都没看见，我是手机端」「本来是有的，某次更新后好像不见了」）。两处改动：

@@ -458,6 +458,10 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     const html = renderReader({ title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。\n\n> 引用。', complete: true }] },
       { id: 'x', css: '', native, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
     check('[晨计] 阅读页带上了主题的引用块与内缩', html.includes('<blockquote>') && flat(html).includes('padding-inline:clamp(10px,2.45cqi,20px)'));
+    // 晨计把头图留白写成 [is_user="false"]:has(.mes_reasoning_details[data-state="none"]) —— 结构缺标记时整条不生效，头图压在正文上
+    check('[晨计] 主题确实靠 is_user + 思维链标记决定头图留白', /\[is_user="false"\]:has\(\.mes_reasoning_details\[data-state="none"\]\)[^{]*\{[^}]*padding-block-start/.test(native));
+    check('[晨计] 阅读区结构带上了这两个标记', html.includes('is_user="false"') && html.includes('class="mes_reasoning_details" data-state="none"'));
+    check('[晨计] 思维链占位不会自己显形', flat(html).includes('.mes_reasoning_details{display:none!important}'));
   }
 }
 
