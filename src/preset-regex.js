@@ -46,13 +46,31 @@ export const KNOWN_TAGS = new Set([...sanitizeHtml.defaults.allowedTags,
   'html', 'head', 'body', 'main', 'br', 'wbr', 'button', 'input', 'textarea', 'select', 'option', 'optgroup', 'label',
   'fieldset', 'legend', 'progress', 'meter', 'output', 'style', 'script', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse',
   'line', 'polyline', 'polygon', 'defs', 'use', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'tspan',
-  'video', 'source', 'track', 'iframe', 'object', 'embed', 'noscript', 'link', 'meta', 'title', 'template']);
+  'video', 'source', 'track', 'iframe', 'object', 'embed', 'noscript', 'link', 'meta', 'title', 'template', 'img']);
 export function hideUnknownTags(text) {
   return String(text ?? '').replace(/<\/?\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\b[^>]*>/g, (whole, name) =>
     KNOWN_TAGS.has(name.toLowerCase()) ? whole : '');
 }
 const RAW_DROP = 'script|style|title|textarea|xmp|noembed|noframes|plaintext';
 const INLINE_TAGS = new Set('em i b strong u s del ins mark small sub sup span font time abbr cite q big var kbd samp'.split(' '));
+const VOID_TAGS = new Set(['img']);
+const IMAGE_ATTRS = { img: ['src', 'alt', 'title', 'width', 'height'] };
+function cleanVoidAttrs(name, raw) {
+  const allowed = IMAGE_ATTRS[name] || [];
+  const found = {};
+  for (const pair of String(raw).matchAll(/([a-zA-Z][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')|([a-zA-Z][a-zA-Z0-9_-]+)/g)) {
+    const key = (pair[1] || pair[4] || '').toLowerCase();
+    if (allowed.includes(key)) found[key] = (pair[2] ?? pair[3] ?? '').replace(/[<>"'`\u0000-\u0008]/g, '').trim();
+  }
+  // 阅读文档是独立源，相对地址在那边指不到酒馆的图片；只放行绝对 http(s) 与 data:。
+  // 地址不可用就不挂 <img>（空 src 会显示破图），有 alt 就把这句文字留下。
+  if (!found.src || !/^(https?:\/\/|data:image\/)/i.test(found.src)) return { tag: '', text: found.alt || '' };
+  const src = found.src;
+  delete found.src;
+  const attrs = Object.entries(found).filter(([, value]) => value).map(([key, value]) => `${key}="${value}"`);
+  attrs.unshift(`src="${src}"`, 'referrerpolicy="no-referrer"', 'loading="lazy"');
+  return { tag: `<img ${attrs.join(' ')}>`, text: '' };
+}
 const PLACE = '\u0003';
 const SAFE_ATTR_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,32}$/;
 function cleanAttrs(raw) {
@@ -90,6 +108,11 @@ function holdProseTags(text) {
     .replace(/<\s*br\s*\/?\s*>/gi, () => keep('<br>'))
     .replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9_-]{0,24})(\s[^<>]*)?>/g, (whole, slash, rawName, rawAttrs) => {
       const name = rawName.toLowerCase();
+      if (VOID_TAGS.has(name)) {
+        if (slash) return '';
+        const image = cleanVoidAttrs(name, rawAttrs);
+        return image.tag ? keep(image.tag) + image.text : image.text;
+      }
       const rec = pairs.get(name) || [0, 0];
       if (!INLINE_TAGS.has(name) || rec[0] !== rec[1] || rec[0] === 0) return '';
       return slash ? keep(`</${name}>`) : keep(`<${name}${cleanAttrs(rawAttrs)}>`);

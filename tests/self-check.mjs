@@ -611,8 +611,12 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const e = renderRegexProse('脚本<script>alert(1)</script>收尾', [], {}, 1);
   check('[正文落地] 脚本连内容一起拿掉', !e.html.includes('alert(1)') && e.html.includes('收尾'));
 
-  const f = renderRegexProse('图<img src="https://x.test/a.png"><a href="https://x.test">链接字</a>收尾', [], {}, 1);
-  check('[正文落地] 图文链接不发起请求，只留文字', !f.html.includes('x.test') && f.html.includes('链接字') && !naked(f.html));
+  const f = renderRegexProse('图<img src="https://x.test/a.png" alt="配图"><a href="https://x.test">链接字</a>收尾', [], {}, 1);
+  check('[正文落地] 图片真显示，链接仍只留文字', f.html.includes('<img') && f.html.includes('src="https://x.test/a.png"') && f.html.includes('链接字') && !f.html.includes('<a') && !naked(f.html));
+  check('[正文落地] 图片强制懒加载且不带来源', f.html.includes('loading="lazy"') && f.html.includes('referrerpolicy="no-referrer"'));
+
+  const f2 = renderRegexProse('坏图<img src="javascript:alert(1)" alt="甲">与<img src="/local/a.png" alt="乙">结束', [], {}, 1);
+  check('[正文落地] 不可用的图片地址不发起请求', !f2.html.includes('javascript') && !f2.html.includes('/local/a.png') && f2.html.includes('甲') && f2.html.includes('乙') && !naked(f2.html));
 
   const g = renderRegexProse('带色<span style="color:red">红字</span>与<b class="x">粗</b>', [], {}, 1);
   check('[正文落地] 行内标签的样式属性保留', g.html.includes('<span style="color:red">红字</span>') && g.html.includes('<b class="x">粗</b>'));
