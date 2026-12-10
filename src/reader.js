@@ -8,7 +8,7 @@ import { compileThemeCss, trimFonts } from './theme-css.js';
 import { scopeCss } from './scope-css.js';
 import { renderRegexProse, stripDefaultFilters } from './preset-regex.js';
 import { emptyProseIssue, originalProse } from './prose-diagnostics.js';
-import { effectiveFont, tavernFontLinks, tavernFontFaces, tavernFontFamily, tavernFontSize } from './tavern-look.js';
+import { effectiveFont, tavernFontLinks, tavernFontFaces, tavernFontFamily, tavernFontSize, tavernLineHeight } from './tavern-look.js';
 import { readableMixedSegments, sanitizeCardHtml, hasMixedBlocks, normalizeCustomCards, normalizeLeakedHtml, customCardResidue, MIXED_CAPS } from './mixed-format.js';
 import { validReadingSize } from './themes.js';
 
@@ -273,7 +273,7 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
       const skinCompiled = compileThemeCss(options.phoneTheme.css || '', options.phoneTheme.tokens?.fontFamily, n + 1000);
       phoneSkinCss = trimFonts(`${skinCompiled.fonts}\n${skinCompiled.css}`);
     }
-    const vars = `--reader-bg:${t.background || '#F9F8F6'};--reader-ink:${t.color || '#1C1C1C'};--reader-font:${compiled.fontFamily};--reader-size:${followFont && native && mode !== 'phone' ? tavernFontSize(t.fontSize || '17px') : (t.fontSize || '17px')};--reader-scale:${readScale};--reader-leading:${t.lineHeight || '1.9'};--bubble:${t.bubble || '#fff'};--own-bubble:${t.ownBubble || '#E3E1DB'}`;
+    const vars = `--reader-bg:${t.background || '#F9F8F6'};--reader-ink:${t.color || '#1C1C1C'};--reader-font:${compiled.fontFamily};--reader-size:${followFont && native && mode !== 'phone' ? tavernFontSize(t.fontSize || '17px') : (t.fontSize || '17px')};--reader-scale:${readScale};--reader-leading:${followFont && native && mode !== 'phone' ? tavernLineHeight(t.lineHeight || '1.9') : (t.lineHeight || '1.9')};--bubble:${t.bubble || '#fff'};--own-bubble:${t.ownBubble || '#E3E1DB'}`;
     let content;
     // 正文／小手机章节里也可能出现世界书带来的卡片：世界书常用自己的包裹标签（<orange> 等），
     // 先把这类“标签内是真的 HTML”的片段归一成卡片，再判断要不要走卡片渲染；没卡片时仍是纯正文。

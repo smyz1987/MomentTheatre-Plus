@@ -93,6 +93,22 @@ export function tavernFontSize(fallback = '17px') {
   } catch { return fallback; }
 }
 
+// 酒馆正文的实际行高：主题没带 token 时（晨计就是空的），阅读区会退回写死的 1.9，
+// 比酒馆宽一大截。量 #chat .mes .mes_text 的计算行高，换算成无单位比值再用，
+// 这样阅读区字号即使和酒馆略有差异，行距观感仍然一致。
+export function tavernLineHeight(fallback = '1.9') {
+  if (!safe()) return fallback;
+  try {
+    const node = document.querySelector('#chat .mes .mes_text') || document.querySelector('#chat');
+    if (!node) return fallback;
+    const style = getComputedStyle(node);
+    const lineHeight = parseFloat(style.lineHeight), fontSize = parseFloat(style.fontSize);
+    if (!Number.isFinite(lineHeight) || !Number.isFinite(fontSize) || fontSize <= 0) return fallback;
+    const ratio = lineHeight / fontSize;
+    return ratio >= 0.8 && ratio <= 4 ? String(Math.round(ratio * 1000) / 1000) : fallback;
+  } catch { return fallback; }
+}
+
 // 主题没有指定具体字体时（系统默认那些）才跟随酒馆，保留主题作者自选的字体。
 export function usesGenericFont(value) {
   const text = String(value || '').trim();

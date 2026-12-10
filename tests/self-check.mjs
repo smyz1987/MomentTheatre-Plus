@@ -570,6 +570,35 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[样式语境] 配对正常的捕获不受影响', o5.html.includes('配对正文'));
 }
 
+// ---------- U. 1.4.21 跟随酒馆时行高也要量酒馆（主题没有 token 时番外写死 1.9） ----------
+{
+  const { tavernLineHeight } = await import(src('tavern-look.js'));
+  const realDocument = globalThis.document, realComputed = globalThis.getComputedStyle;
+  const withEnv = (doc, computed, run) => {
+    globalThis.document = doc; globalThis.getComputedStyle = computed;
+    try { return run(); } finally { globalThis.document = realDocument; globalThis.getComputedStyle = realComputed; }
+  };
+  const chat = { body: {}, querySelector: selector => (selector.includes('mes_text') ? { tag: 'mes_text' } : {}) };
+  check('[行高] 没有页面时回落到主题行高', withEnv(undefined, undefined, () => tavernLineHeight('1.7') === '1.7'));
+  check('[行高] 量到酒馆正文的实际行高比值', withEnv(chat, node => ({ lineHeight: '21.6px', fontSize: node && node.tag === 'mes_text' ? '15.2px' : '17px' }), () => tavernLineHeight('1.9') === '1.421'));
+  check('[行高] normal 计算值不当行高用', withEnv(chat, () => ({ lineHeight: 'normal', fontSize: '15px' }), () => tavernLineHeight('1.9') === '1.9'));
+  check('[行高] 离谱比值不采用', withEnv(chat, () => ({ lineHeight: '3px', fontSize: '15px' }), () => tavernLineHeight('1.9') === '1.9'));
+  // 晨计主题文件里没有任何 token，行高只能靠量
+  const chenji = resolve(import.meta.dirname, '../../晨计(1).json');
+  if (existsSync(chenji)) {
+    const theme = JSON.parse(readFileSync(chenji, 'utf8'));
+    check('[行高] 验收主题确实没带 token（写死 1.9 的来源）', !theme.lineHeight && !theme.fontSize);
+    const { scopeTavernCss } = await import(src('tavern-look.js'));
+    const { renderReader } = await import(src('reader.js'));
+    const story = { title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。', complete: true }] };
+    const look = { id: 'x', css: '', native: scopeTavernCss(theme.custom_css), tokens: {}, layout: 'guardian' };
+    const measured = withEnv(chat, node => ({ lineHeight: '21.6px', fontSize: node && node.tag === 'mes_text' ? '15.2px' : '17px' }), () => renderReader(story, look, 0, null, null, { bookCap: false, followFont: true }));
+    check('[行高] 跟随酒馆时阅读区用实测行高', measured.includes('--reader-leading:1.421'));
+    const off = withEnv(chat, node => ({ lineHeight: '21.6px', fontSize: node && node.tag === 'mes_text' ? '15.2px' : '17px' }), () => renderReader(story, look, 0, null, null, { bookCap: false, followFont: false }));
+    check('[行高] 关掉跟随后不再代量', !off.includes('--reader-leading:1.421'));
+  } else console.log('SKIP [行高] 未找到验收用主题文件');
+}
+
 // ---------- O. 跟随酒馆时字号要量酒馆实际值，不能固定 17px ----------
 {
   const { tavernFontSize } = await import(src('tavern-look.js'));
