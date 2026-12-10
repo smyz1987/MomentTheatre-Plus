@@ -629,6 +629,33 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[正文落地] 剥离仍在正则之后，容器美化不受影响', k.html.includes('雨夜') && !naked(k.html) && k.html.includes('正文。'));
 }
 
+// ---------- S. 1.4.18 结构皮肤下的晨计排版实测修正（手机 CDP 量出来的四条） ----------
+{
+  const chenji = resolve(import.meta.dirname, '../../晨计(1).json');
+  if (!existsSync(chenji)) console.log('SKIP [结构排版] 未找到验收用主题文件');
+  else {
+    const { scopeTavernCss } = await import(src('tavern-look.js'));
+    const flat = value => value.replace(/\s+/g, '');
+    const native = scopeTavernCss(JSON.parse(readFileSync(chenji, 'utf8')).custom_css);
+    const html = renderReader({ title: '关于某位家属的观察记录', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文一句。', complete: true }] },
+      { id: 'x', css: '', native, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
+    const body = flat(html);
+    // 手机上量到 .mes_block 左右外边距被清零，主题 96% 宽的居中失效 → 贴左、右边空 24px
+    check('[结构排版] 清零护栏里不含消息卡', !/[^{}]*\.mes_block[^{}]*\{[^}]*margin-left:0!important/.test(html));
+    check('[结构排版] 消息卡改回主题式居中', /\.mes_block\{[^}]*margin-left:auto!important;[^}]*margin-right:auto!important/.test(html));
+    // 手机上量到 --sheldWidth 为空，.mes 按 100vw 算出 350px
+    check('[结构排版] 给主题宽度变量兜底成阅读列宽', body.includes('--sheldWidth:100%'));
+    // 主题的 cqi 是按 #chat 算的；番外用 .tavern-chat 顶上去，不声明容器就退回整屏，负边距与头图全偏
+    check('[结构排版] 阅读列声明成主题容器（cqi 不再按整屏算）', body.includes('container-type:inline-size'));
+    // 主题把头图留白挂在 .mes_text 上，标题落在结构外就会被头图压住
+    const titleAt = html.indexOf('<h1 class="prose-title">');
+    const textAt = html.indexOf('<div class="mes_text">');
+    check('[结构排版] 章节标题落在带留白的正文结构内', titleAt > textAt && textAt >= 0);
+    // overflow:hidden 会把绝对定位的头图上沿裁掉（手机上「被吞一截」）
+    check('[结构排版] 结构皮肤下章节容器不再裁头图', !/[^{}]*\.chapter\.prose-chapter[^{}]*\{[^}]*overflow:hidden/.test(html));
+  }
+}
+
 // ---------- Q. 1.4.16 插件格式标签在卡片/片段里活下来（白名单放在净化层，不在正文层） ----------
 {
   const { renderRegexProse } = await import(src('preset-regex.js'));

@@ -1,3 +1,13 @@
+# 1.4.18 · 2026-12-10
+
+- **结构皮肤（跟随酒馆）下的晨计排版按手机实测修正**。用户反馈「美化上面还是一团糟、字还是很大、文段左偏、右边留白更多」。这次不再猜——用 adb 连上手机 Chrome 的调试通道，直接量他正在看的那一页（视口 360px、DPR 3.5）：
+  - `.mes_block` 的左右外边距被番外的防歪护栏清成 `0px/0px`，而晨计写的是 `margin: … auto` + `width: 96%` → 居中失效，卡片 336px **贴左、右边空 24px**。现在护栏不再碰 `.mes_block` 的左右边距，改回 `auto` 居中。
+  - `--sheldWidth` 在阅读区里是**空值**，晨计的 `.mes:not(.smallSysMes){width:calc(var(--sheldWidth,100vw) - 10px)}` 于是按整屏算成 350px。现在给 `.tavern-chat` 兜底 `--sheldWidth:100%`。
+  - 主题的 `container-type: inline-size` 挂在 `#chat` 上，番外顶替的是 `.tavern-chat`（实测 `containerType: normal`）→ 主题里所有 `cqi` 按整屏算，`.mes_block` 的负上边距算成 **-91.8px**、头图留白只剩 34.87px，头图就压住标题并裁掉上沿（「被吞一截」）。现在 `.tavern-chat` 声明成容器，并把章节的 `overflow:hidden` 在结构皮肤下改成 `visible`。
+  - **章节标题原来落在 `.mes_text` 之外**：主题的头部留白是加在 `.mes_text` 上的（实测 `padding-block-start:34.87px`），标题在结构外就没人留位 → 直接叠在头图上。现在标题进 `.mes_text` 内部跟着留白走。
+  - **字号不是 bug**：实测 `--reader-size:15px`（酒馆正文实测也是 15px，跟随是对的），但那篇章节存了**分章字号 17px**（`@layer shunxi-reading-size{[data-chapter="1"] :is(.paragraph,.preset-markup){font-size:17px!important}}`）→ 正文 17px。要回到 15px 得把那章的字号滑杆清掉，代码不动它。
+- 自检扩到 254 项（新增 6 项：清零护栏不含消息卡、消息卡 auto 居中、`--sheldWidth` 兜底、`.tavern-chat` 声明容器、标题落在正文结构内、结构皮肤不裁头图）。
+
 # 1.4.17 · 2026-12-10
 
 - **正文按酒馆口径落地**（用户：「该渲染的肯定要渲染啊」）。原来番外把尖括号当**文字**看，酒馆把它们当**排版指令**看，所以正文里会出现 `<span>1100.03.02</span>` 这种一串。现在分三类处理，仍然排在所选正则之后（`<scene_title>`／`<Slate>` 这类容器美化不受影响，有断言守着）：
