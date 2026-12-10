@@ -430,7 +430,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const duanpingData = dpChapter?.rdpc?.paragraphs?.length ? { paragraphs: dpChapter.rdpc.paragraphs, prefs: normalizeDuanpingPrefs(state.settings.duanpingPrefs), storyId: story.id, chapterId: dpChapter.id } : null;
     const html = renderReader(story, themeForChapter(story.chapters[index ?? 0] || {}), index, themeForChapter, warnings => {
       for (const warning of warnings) if (!readingWarnings.has(warning)) { readingWarnings.add(warning); report(new Error(warning), '正文正则'); }
-    }, { emptyNotice: false, onEmpty: (issue, number) => issues.push({ ...issue, chapter: number }), followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), duanping: duanpingData, ...phoneRenderOptions(story) });
+    }, { emptyNotice: false, onEmpty: (issue, number) => issues.push({ ...issue, chapter: number }), followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, readingFontSize: { prose: state.settings.proseFontSize, phone: state.settings.phoneFontSize }, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), duanping: duanpingData, ...phoneRenderOptions(story) });
     const token = readerToken(html);
     const frame = el('iframe', { class: `reader-frame ${mode === 'phone' ? 'phone-frame' : 'prose-frame'}${mode === 'mixed' ? ' mixed-frame' : ''}`, title: story.title + '阅读区', sandbox: token ? 'allow-scripts allow-same-origin' : '', referrerpolicy: 'no-referrer' });
     if (token) readerTokens.set(frame, token);
@@ -989,7 +989,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       let value = '';
       if (kind === 'reader') {
         const themeForChapter = ch => resolveChapterTheme(state, story, ch);
-        value = renderReader(story, themeForChapter(story.chapters[chapterIndex ?? 0] || {}), all ? null : chapterIndex, themeForChapter, null, { followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), ...phoneRenderOptions(story) });
+        value = renderReader(story, themeForChapter(story.chapters[chapterIndex ?? 0] || {}), all ? null : chapterIndex, themeForChapter, null, { followFont: state.settings.followFont !== false, cardScripts: state.settings.cardScripts === true, readScale: state.settings.readScale, readingFontSize: { prose: state.settings.proseFontSize, phone: state.settings.phoneFontSize }, phoneTheme: resolveTheme(state, 'phone', state.settings.phoneTheme), ...phoneRenderOptions(story) });
       }
       else value = kind === 'code' ? storySourceText(story, { all, chapterIndex }) : storyPlainText(story, { all, chapterIndex });
       try { if (!value.trim()) throw new Error('没有可复制的内容。'); await navigator.clipboard.writeText(value); pop.close(); notify('已复制。'); }

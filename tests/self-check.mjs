@@ -218,11 +218,12 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[记住分类] 未命中上次分类时不动 settings', clean.settings === undefined);
 }
 {
-  const sized = renderReader({ title: 't', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'prose', content: '正文。', readingFontSize: 20 }] }, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false });
+  // 1.4.19 起字号来自实时设置；章节里冻着的旧值不再参与（见 T 段）
+  const sized = renderReader({ title: 't', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'prose', content: '正文。', readingFontSize: 20 }] }, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false, readingFontSize: 20 });
   check('[节级字号] 渲染注入 @layer 强制层', sized.includes('@layer shunxi-reading-size') && sized.includes('font-size:20px!important'));
   const plain = renderReader({ title: 't', mode: 'prose', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'prose', content: '正文。' }] }, { id: 'x', css: '', tokens: {} }, 0, null, null, { bookCap: false });
   check('[节级字号] 未设字号不注入', !plain.includes('shunxi-reading-size'));
-  const phoneSized = renderReader({ title: 't', mode: 'phone', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'phone', content: '<小手机>\n[甲|12:00|你好]\n</小手机>', readingFontSize: 16 }] }, { id: 'x', css: '', tokens: {}, layout: 'qq' }, 0, null, null, { bookCap: false });
+  const phoneSized = renderReader({ title: 't', mode: 'phone', snapshot: { character: { name: '甲' }, persona: { name: '乙' } }, chapters: [{ mode: 'phone', content: '<小手机>\n[甲|12:00|你好]\n</小手机>', readingFontSize: 16 }] }, { id: 'x', css: '', tokens: {}, layout: 'qq' }, 0, null, null, { bookCap: false, readingFontSize: { prose: 20, phone: 16 } });
   check('[节级字号] 小手机按气泡目标注入', phoneSized.includes('font-size:16px!important') && phoneSized.includes('.bubble'));
 }
 {
@@ -627,6 +628,18 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
 
   const k = renderRegexProse('<scene_title>雨夜</scene_title>\n\n<content>正文。</content>', [{ id: 'k', scriptName: '场景', findRegex: '<scene_title>([\\s\\S]*?)</scene_title>', replaceString: '<div class="scene">$1</div>', placement: [2] }], {}, 1);
   check('[正文落地] 剥离仍在正则之后，容器美化不受影响', k.html.includes('雨夜') && !naked(k.html) && k.html.includes('正文。'));
+}
+
+// ---------- T. 1.4.19 字号跟随酒馆：旧章节冻着的 17px 不许顶掉实时设置 ----------
+{
+  const storyOf = size => ({ title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。', complete: true, readingFontSize: size }] });
+  const theme = { id: 'x', css: '', tokens: {} };
+  const frozen = renderReader(storyOf(17), theme, 0, null, null, { bookCap: false });
+  check('[字号] 设置为主题默认时不输出强制字号', !frozen.includes('shunxi-reading-size'));
+  const fromSetting = renderReader(storyOf(17), theme, 0, null, null, { bookCap: false, readingFontSize: 19 });
+  check('[字号] 显式设置的字号生效并压过冻结值', /shunxi-reading-size\{[^}]*font-size:19px!important/.test(fromSetting));
+  const phoneFrozen = renderReader({ title: 't', mode: 'phone', snapshot: {}, chapters: [{ mode: 'phone', content: '[私聊]\n[a|23:00|甲]\n[b|23:01|乙]', complete: true, readingFontSize: 17 }] }, theme, 0, null, null, { bookCap: false });
+  check('[字号] 小手机同样不再用冻结值', !phoneFrozen.includes('shunxi-reading-size'));
 }
 
 // ---------- S. 1.4.18 结构皮肤下的晨计排版实测修正（手机 CDP 量出来的四条） ----------
