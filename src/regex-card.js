@@ -22,7 +22,15 @@ export function readerBridge(nonce) {
 export function cardFrame(content, css, scripts, nonce, id, name, options = {}) {
   // 默认只放行带 nonce 的脚本；「卡片脚本」开启时才额外允许卡片里模型写的内联脚本，
   // 沙箱仍是不透明源（没有 allow-same-origin），connect-src 保持 'none'。
-  const scriptSrc = options.scripts === true ? `script-src 'nonce-${nonce}' 'unsafe-inline'` : `script-src 'nonce-${nonce}'`;
+  // options.external：这条规则模板自带 https 外链脚本（React/Babel 一类），
+  // 该卡片额外允许 https 脚本并放开媒体源，否则播放器取不到音频。Babel 要在页面里
+  // 现编译 JSX，必须给这一张卡片放行内联脚本——远程代码写什么就跑什么，风险只在这张卡片内。
+  const external = options.external === true;
+  const allowed = [`'nonce-${nonce}'`];
+  if (options.scripts === true || external) allowed.push("'unsafe-inline'");
+  if (external) allowed.push("'unsafe-eval'", 'https:');
+  const media = external ? '; media-src https: http: data: blob:;' : '';
+  const scriptSrc = 'script-src ' + allowed.join(' ');
   const bootstrap = `(${function (id, name) {
     let scheduled = false, previous = 0;
     function size() {
@@ -59,9 +67,13 @@ export function cardFrame(content, css, scripts, nonce, id, name, options = {}) 
     addEventListener('load', size); addEventListener('resize', size);
   }.toString()})(${JSON.stringify(id)},${JSON.stringify(name).replaceAll('<', '\\u003c')});`;
   for (const script of scripts) {
-    content = content.replaceAll(`<span data-regex-script="${script.id}"></span>`, () => `<script nonce="${nonce}">${script.code}</script>`);
+    const type = /^[a-z\/+-]{1,32}$/i.test(script.type || '') ? ` type="${script.type}"` : '';
+    const tag = script.external
+      ? `<script nonce="${nonce}"${type} src="${script.external.replace(/"/g, '&quot;')}"></script>`
+      : `<script nonce="${nonce}"${type}>${script.code}</script>`;
+    content = content.replaceAll(`<span data-regex-script="${script.id}"></span>`, () => tag);
   }
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${scriptSrc}; style-src 'unsafe-inline'; img-src https: http: data:; font-src https: http: data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html{background:transparent;overflow:auto}body{display:flow-root;margin:0;min-height:0;background:transparent;font:14px/1.7 system-ui;overflow-wrap:anywhere}*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#8886 transparent}img{max-width:100%} ${css}</style><script nonce="${nonce}">${bootstrap}</script></head><body>${content}</body></html>`;
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${scriptSrc}; style-src 'unsafe-inline'; img-src https: http: data:; font-src https: http: data:${media} connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html{background:transparent;overflow:auto}body{display:flow-root;margin:0;min-height:0;background:transparent;font:14px/1.7 system-ui;overflow-wrap:anywhere}*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#8886 transparent}img{max-width:100%} ${css}</style><script nonce="${nonce}">${bootstrap}</script></head><body>${content}</body></html>`;
   return `<iframe class="regex-card" data-regex-card="${id}" title="${escape(name || '正文卡片')}" sandbox="allow-scripts" referrerpolicy="no-referrer" style="display:block;width:100%;height:160px;border:0;background:transparent" srcdoc="${escape(doc)}"></iframe>`;
 }
 

@@ -484,7 +484,14 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[脚本捕获] 注释里的占位不被注入', e.scripts[0].code.includes('// 占位 $1'));
 
   const f = transformProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="https://x/a.js"></script><script>const t=\'$1\'</script></div>' }]);
-  check('[脚本捕获] 外部脚本只丢那一段并记为降级', f.scripts.length === 1 && f.warnings.length === 0 && f.notes.length === 1 && /外部脚本/.test(f.notes[0]));
+  check('[外链脚本] https 外链与内联脚本一起登记', f.scripts.length === 2 && f.scripts.some(s => s.external === 'https://x/a.js') && f.scripts.some(s => s.code?.includes('好')));
+  check('[外链脚本] 放行外链不算降级', f.notes.length === 0 && f.warnings.length === 0);
+
+  const f2 = transformProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div><script src="http://x/a.js"></script><p>正文</p></div>' }]);
+  check('[外链脚本] 非 https 外链仍跳过并记说明', f2.scripts.length === 0 && /https/.test(f2.notes.join('')));
+
+  const f3 = transformProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div><script src="https://unpkg.com/babel.min.js"><\/script><script type="text/babel">const a=<b/>;</script></div>' }]);
+  check('[外链脚本] text/babel 的类型原样保留', f3.scripts.length === 2 && f3.scripts[1].type === 'text/babel');
 
   const big = '<div>' + 'x'.repeat(150000) + '<script>const a=1;</script></div>';
   check('[脚本捕获] 十万字符以上的小手机模板不再被截断', normalizeRegexRules([{ ...panel(DOT), replaceString: big }])[0].replaceString.length === big.length);
@@ -515,8 +522,19 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   try { safeCss('color: expression(alert(1))', 'declarationList', true); } catch { strict = true; }
   check('[样式降级] 单条声明仍然严格', strict);
 
-  const i = renderRegexProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="https://x/a.js"></script><script>const t=\'$1\'</script></div>' }], {}, 1);
-  check('[降级说明] 不再印进正文', !i.html.includes('外部脚本') && i.html.includes('data-regex-card') && /外部脚本/.test(i.notes.join('')));
+  const i = renderRegexProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="http://x/a.js"></script><script>const t=\'$1\'</script></div>' }], {}, 1);
+  check('[降级说明] 不再印进正文', !i.html.includes('直链') && i.html.includes('data-regex-card') && /https 直链/.test(i.notes.join('')));
+
+  const withExternal = renderRegexProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="https://unpkg.com/react@18/umd/react.development.js"></script><script type="text/babel">const v=\'$1\'</script></div>' }], {}, 1);
+  const externalDoc = (withExternal.html.match(/srcdoc="([^"]*)"/) || [, ''])[1];
+  check('[外链卡片] srcdoc 里外链脚本原样挂上且类型保留', externalDoc.includes('react.development.js') && externalDoc.includes('text%2Fbabel') || externalDoc.includes('text/babel'));
+  const externalDir = (externalDoc.match(/script-src([\s\S]*?)style-src/) || [, ''])[1];
+  check('[外链卡片] 只这张卡片的 CSP 放行 https 脚本与媒体', externalDir.includes('https:') && externalDir.includes('unsafe-eval') && /media-src/.test(externalDoc));
+
+  const plain = renderRegexProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script>const v=\'$1\'</script></div>' }], {}, 1);
+  const plainDoc = (plain.html.match(/srcdoc="([^"]*)"/) || [, ''])[1];
+  const plainDir = (plainDoc.match(/script-src([\s\S]*?)style-src/) || [, ''])[1];
+  check('[普通卡片] CSP 没有被顺手放宽', !plainDir.includes('https:') && !plainDir.includes('unsafe-eval') && !/media-src/.test(plainDoc));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);

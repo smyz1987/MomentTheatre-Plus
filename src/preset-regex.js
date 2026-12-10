@@ -136,11 +136,17 @@ export function transformProse(raw, rules = [], snapshot = {}) {
           return macro ? ({ char: snapshot.character?.name || '角色', user: snapshot.persona?.name || '我', newline: '\n', noop: '' })[macro] : undefined;
         };
         // 规则自带的脚本按字面授权；模型捕获只作为字符串值注入，不作为代码拼接。
-        const template = rule.replaceString.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (_, attrs, code) => {
-          if (/\bsrc\s*=/i.test(attrs)) {
-            notes.push('正则「' + rule.scriptName + '」引用了外部脚本（src），阅读沙箱不加载远程 JS；卡片其余内容照常显示。'); return '';
+        const template = rule.replaceString.replace(/<script\b([^>]*?)(?:\/>|>([\s\S]*?)<\/script\s*>)/gi, (_, attrs, body) => {
+          const code = body || '';
+          const type = (attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i) || [])[1] || '';
+          const src = (attrs.match(/\bsrc\s*=\s*["']?([^"'\s>]+)/i) || [])[1] || '';
+          if (src) {
+            if (!/^https:\/\/[^\s"'<>]+$/i.test(src)) { notes.push('正则「' + rule.scriptName + '」的外部脚本不是 https 直链，已跳过这一段。'); return ''; }
+            const script = {id:cardToken(), external:src, ...(type ? {type} : {})}; ownScripts.push(script); scripts.push(script);
+            return '<span data-regex-script="' + script.id + '"></span>';
           }
-          const script = {id:cardToken(),code:fillScript(code, resolve)}; ownScripts.push(script); scripts.push(script);
+          // text/babel 之类的非 JS 类型原样保留，交给卡片里的编译器处理。
+          const script = {id:cardToken(),code:fillScript(code, resolve), ...(type ? {type} : {})}; ownScripts.push(script); scripts.push(script);
           return '<span data-regex-script="' + script.id + '"></span>';
         });
         const replacement = template.replace(TOKEN, token => resolve(token) ?? token);
@@ -247,7 +253,8 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
     let text = part.text;
     while (parts[i+1]?.card === part.card) text += parts[++i].text;
     const cleaned = cleanMarkup(unfence(text), warnings, notes, false, true);
-    cards.push({id:part.card, html:cardFrame(cleaned.content, cleaned.css, scripts, nonce, part.card, part.name)});
+    const frameScripts = scripts.filter(script => text.includes('data-regex-script="' + script.id + '"'));
+    cards.push({id:part.card, html:cardFrame(cleaned.content, cleaned.css, scripts, nonce, part.card, part.name, { external: frameScripts.some(script => script.external) })});
     fragments.push('<span data-regex-frame="' + part.card + '"></span>');
   }
   // Parse static header/footer markup together, preserving containers across prose.

@@ -1,3 +1,11 @@
+# 1.4.10 · 2026-12-10
+
+- **卡片允许加载 https 外链脚本**（用户授权：「这个加载有什么坏处吗，没有坏处就跑」）。他包里的外链一共 5 个：`drive.baibai.cv/f/ZKEBuW/Music.js`（28 条播放器／状态栏规则）、unpkg 的 React 18 dev／ReactDOM／@babel/standalone（8 条）、`cdn.tailwindcss.com`（1 条）。以前这些脚本整段丢弃，React／Babel 类状态栏永远出不来。
+  - 做法：规则模板里 `<script src="https://…">` 按原位挂回，**只有这张卡片**的 CSP 追加 `script-src … https: 'unsafe-inline' 'unsafe-eval'`（Babel 必须在页面里现编译 JSX，少一条都跑不起来）并放开 `media-src`（播放器要取音频）。不带外链的卡片策略一字未改；`connect-src 'none'`、无 `allow-same-origin`、禁嵌套 frame／表单／内联事件 全部保留。
+  - 顺带修：内联脚本的 `type` 以前会被丢掉，`<script type="text/babel">` 的 JSX 被当成普通 JS 直接语法报错；现在类型原样保留。自闭合写法 `<script src=… />` 也能登记。
+  - 明说的代价：外链指向什么就跑什么，作者哪天换内容我们拦不住；沙箱内仍能通过图片／音频 URL 的查询串把卡片文字带出去（连接被禁但 GET 带参拦不住），加载时暴露 IP 与 UA；React dev + Babel 体积大，手机端首开会慢；`drive.baibai.cv` 这台电脑 12 秒超时取不到，那 28 条播放器即使放行也还是静音。
+- 自检扩到 204 项（新增：https 外链登记、非 https 跳过、text/babel 类型保留、外链卡片 CSP 放宽、普通卡片 CSP 未被顺手放宽）。
+
 # 1.4.9 · 2026-12-10
 
 - **角色自带正则（状态栏、小手机、选单）终于能显示完全**：拿他机器上 453 条带脚本的正则实测，之前有 444 条会被判「外部脚本或脚本内捕获替换不受支持」而整段丢弃——状态栏脚本里写 `const t = { date: data.date || '$1' }` 是这类卡片的通用写法。①脚本代码里的 `$1`／`$&`／命名捕获／`{{match}}`／`{{char}}`／`{{user}}` 现在按所在语境安全注入：在字符串字面量里就转义换行、引号并把 `<` 写成 `\u003c`（捕获里的 `</script>` 冲不出脚本），在字符串外注入整串 JSON 字面量，注释里的占位不动——模型文本仍然不会变成可执行代码。②替换串上限从 10 万提到 40 万字符，之前「日月西 ta的手机」（10.8 万）、「万事成真好感栏」（35.7 万）会被静默截断成半截脚本。③卡片内容额外放行 button／input／select／option／label／textarea／br／svg 及其展示属性（事件属性、javascript: 地址、外链脚本照旧剥离），此前按钮、下拉和用来存数据的隐藏 textarea 被整段吃掉，卡片只剩壳。

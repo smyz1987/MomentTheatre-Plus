@@ -166,7 +166,7 @@
 
 以下覆盖 1.0.8／1.0.9 正文“不执行脚本”的旧边界：所选预设与角色正则中原有的内联经典 JavaScript 可在独立卡片 iframe 内运行。先从替换模板提取脚本并赋予随机标记，再插入模型捕获内容并清理 HTML，最后只恢复这些已登记的脚本。模型原文中的 script、事件处理器、外部 iframe 不被授权。模板可把 $1 放在 template 等数据节点，脚本通过 document.currentScript、previousElementSibling、querySelector 与 DOM 构建卡片；可带 HTML 文档壳或代码围栏。
 
-每张脚本卡片仅 allow-scripts，不带 allow-same-origin；不能访问父页面、localStorage、酒馆上下文或酒馆助手。CSP 只允许带随机 nonce 的内联脚本，禁止 connect、嵌套 frame、object、form、base，不开放外部脚本、eval、内联事件处理器或外部 CSS import。脚本代码里的 $1／$&／命名捕获／{{match}}／{{char}}／{{user}} 会先按所在字面量语境转义再注入（字符串内转义换行与引号并把 < 写成 \u003c，字符串外注入整串 JSON 字面量，注释里的占位不动），模型文本因此仍不会变成可执行代码；带 src 的外部脚本整段不加载。降级说明（外部脚本、@import 字体表、个别解析不了的样式规则）只写入报错记录，不再印进正文末尾。脚本新建的图片和字体仍可从 HTTP(S) 加载。
+每张脚本卡片仅 allow-scripts，不带 allow-same-origin；不能访问父页面、localStorage、酒馆上下文或酒馆助手。CSP 只允许带随机 nonce 的内联脚本，禁止 connect、嵌套 frame、object、form、base，不开放外部脚本、eval、内联事件处理器或外部 CSS import。脚本代码里的 $1／$&／命名捕获／{{match}}／{{char}}／{{user}} 会先按所在字面量语境转义再注入（字符串内转义换行与引号并把 < 写成 \u003c，字符串外注入整串 JSON 字面量，注释里的占位不动），模型文本因此仍不会变成可执行代码。规则模板自带的 https 外链脚本（React／ReactDOM／Babel／tailwind／个人音乐脚本）按原样挂回卡片，此时只有这一张卡片的 CSP 追加 script-src https: 与 'unsafe-inline' 'unsafe-eval'（Babel 要在页面里现编译 JSX）并放开 media-src；不带外链的卡片策略不变，非 https 外链仍然跳过。放行外链意味着该卡片执行第三方随时可替换的代码，沙箱内可用面限于 DOM、图片和媒体 URL；connect、嵌套 frame、表单提交、酒馆上下文依旧关闭。降级说明（非 https 外链、@import 字体表、个别解析不了的样式规则）只写入报错记录，不再印进正文末尾。脚本新建的图片和字体仍可从 HTTP(S) 加载。
 
 外层阅读文档只执行固定的尺寸／错误转发桥接脚本，清理规则保持启用，脚本 CSP 使用 nonce。含卡片时该外层使用 allow-scripts allow-same-origin，避免 Chromium 双层不透明 srcdoc 的显示空白；不把任何规则脚本放入该层。子卡片仍是独立不透明源，postMessage 必须匹配卡片窗口与随机 ID；应用错误接收必须匹配阅读窗口与 token。尺寸上限 2400px，超出在卡片内滚动。脚本异常在卡片显示并写入报错记录，不弹顶部提示。无脚本正文／小手机保持原来的无脚本 iframe，HTML 作品模式保持原实现。
 
