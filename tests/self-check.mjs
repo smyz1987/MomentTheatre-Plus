@@ -406,6 +406,7 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
 // ---------- L. 1.4.8 章节作用域加前缀时必须认识 CSS 嵌套 ----------
 {
   const { scopeCss } = await import(src('scope-css.js'));
+  const { parseThemeCss } = await import(src('theme-css.js'));
   const nested = scopeCss('.mes_text{padding-inline:clamp(10px,2.45cqi,20px);p{margin-block:1em}&::after{content:\'\'}}', '[data-chapter="1"]', ['chapter']);
   check('[作用域] 嵌套子规则不被当成选择器', nested.includes('p{margin-block:1em}') && nested.includes('&::after{content:\'\'}'));
   check('[作用域] 函数参数里的逗号不被拆散', nested.includes('clamp(10px,2.45cqi,20px)') && !nested.includes('[data-chapter="1"] 2.45cqi'));
@@ -425,6 +426,19 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[跟随酒馆] 主题排版不再被强制字号压掉', !nativeHtml.includes('.paragraph{font-size:calc(14px') && nativeHtml.includes('clamp(10px,2.45cqi,20px)'));
   const plainHtml = renderReader(nativeStory, { id: 'x', css: '', tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
   check('[内置主题] 无原始皮肤时强制字号照旧', plainHtml.includes('.paragraph{font-size:calc(14px'));
+  const isSplit = scopeCss('.a:is(p, q){color:red}.b:where([x], [y]){margin:0}', '[data-chapter="4"]', ['chapter']);
+  check('[作用域] 顶层 :is(a, b) 的逗号不当选择器分隔', isSplit.includes(':is(p, q)') && !isSplit.includes('[data-chapter="4"] q)') && isSplit.includes('[data-chapter="4"] .a:is(p, q){'));
+  check('[作用域] 括号内逗号原样保留', isSplit.includes(':where([x], [y])'));
+  let angleError = '';
+  try { parseThemeCss('.mes_text > p{margin-block:1em}'); } catch (error) { angleError = error.message; }
+  check('[主题CSS] 子组合符 > 不再被当 HTML 拒绝', angleError === '');
+  let stillBlocked = false;
+  try { parseThemeCss('.a{content:"</style><img src=x>"}'); } catch { stillBlocked = true; }
+  check('[主题CSS] 尖括号开标签仍然被拦（安全边界没松）', stillBlocked);
+  let renderThrew = '';
+  try { renderReader({ title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。', complete: true }] }, { id: 'x', css: '.mes_text > p{margin-block:1em}', tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false }); }
+  catch (error) { renderThrew = error.message; }
+  check('[主题CSS] 含 > 的导入主题不再整页抛错', renderThrew === '');
 }
 
 // ---------- M. 1.4.8 结构级皮肤必须真吃到晨计的规则 ----------
@@ -442,6 +456,67 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
       { id: 'x', css: '', native, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
     check('[晨计] 阅读页带上了主题的引用块与内缩', html.includes('<blockquote>') && flat(html).includes('padding-inline:clamp(10px,2.45cqi,20px)'));
   }
+}
+
+// ---------- N. 1.4.9 自带正则里的脚本捕获 / 交互控件 / 样式降级 ----------
+{
+  const { transformProse, renderRegexProse, normalizeRegexRules, safeCss } = await import(src('preset-regex.js'));
+  const DOT = '[\\s\\S]*?';
+  const status = { id: 's', scriptName: '小夜的状态栏', findRegex: '<角色状态面板>\\s*<日期>(.*?)</日期>\\s*<心情>(.*?)</心情>', replaceString: '<div id="dsi"><script>const t = { date: \'$1\', mood: "$2" };</script></div>', placement: [2], minDepth: null, maxDepth: null };
+  const panel = find => ({ ...status, findRegex: `<面板>(${find})</面板>` });
+  const widget = '<details><summary>面板</summary><button type="button" onclick="alert(1)">点</button><input type="range" min="0" max="9" value="3" data-key="hp"><label>名<select><option>a</option></select></label><textarea data-key="raw">原始数据</textarea><svg viewBox="0 0 8 8"><path d="M0 0h8"/></svg>换行<br>下一行</details>';
+
+  const a = transformProse('<角色状态面板><日期>三月七日</日期><心情>晴</心情></角色状态面板>', [status]);
+  check('[脚本捕获] 脚本内 $1/$2 不再整条丢弃', a.warnings.length === 0 && a.scripts.length === 1 && a.scripts[0].code.includes('三月七日') && !/\$1|\$2/.test(a.scripts[0].code));
+
+  const b = transformProse('<面板>第一行\n他说"再见"\\结束</面板>', [{ ...panel(DOT), replaceString: '<div><script>const t=\'$1\';</script></div>' }]);
+  let recovered = null;
+  try { recovered = new Function(b.scripts[0].code + 'return t;')(); } catch { recovered = null; }
+  check('[脚本捕获] 换行与引号仍还原出原文且脚本可执行', recovered === '第一行\n他说"再见"\\结束');
+
+  const c = transformProse('<面板>ok</script><img src=x></面板>', [{ ...panel(DOT), replaceString: '<div><script>const t=\'$1\';</script></div>' }]);
+  check('[脚本捕获] 捕获里的 </script> 冲不出脚本标签', c.scripts.length === 1 && !/<\/script/i.test(c.scripts[0].code));
+
+  const d = transformProse('<面板>x</面板>', [{ ...panel(DOT), replaceString: '<div><script>const who=\'{{char}}\';const me="{{user}}";const p=\'{{charAvatarPath}}\';</script></div>' }], { character: { name: '闻叙' }, persona: { name: '梨一' } });
+  check('[脚本捕获] 脚本内宏展开、未知宏保持原样', d.scripts[0].code.includes('闻叙') && d.scripts[0].code.includes('梨一') && d.scripts[0].code.includes('{{charAvatarPath}}'));
+
+  const e = transformProse('<面板>秘密</面板>', [{ ...panel(DOT), replaceString: '<div><script>// 占位 $1\nconst a=1;</script></div>' }]);
+  check('[脚本捕获] 注释里的占位不被注入', e.scripts[0].code.includes('// 占位 $1'));
+
+  const f = transformProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="https://x/a.js"></script><script>const t=\'$1\'</script></div>' }]);
+  check('[脚本捕获] 外部脚本只丢那一段并记为降级', f.scripts.length === 1 && f.warnings.length === 0 && f.notes.length === 1 && /外部脚本/.test(f.notes[0]));
+
+  const big = '<div>' + 'x'.repeat(150000) + '<script>const a=1;</script></div>';
+  check('[脚本捕获] 十万字符以上的小手机模板不再被截断', normalizeRegexRules([{ ...panel(DOT), replaceString: big }])[0].replaceString.length === big.length);
+
+  const g = renderRegexProse('<面板>内</面板>', [{ ...panel(DOT), replaceString: widget }], {}, 1);
+  check('[卡片控件] 无脚本卡片保留按钮/输入/下拉/隐藏文本域/svg/br', ['<button', '<input', '<select', '<textarea', '<svg', '<path', '<br', '<label'].every(tag => g.html.includes(tag)) && g.html.includes('原始数据'));
+  check('[卡片控件] 事件属性仍被剥离', !/onclick/i.test(g.html));
+
+  const h = renderRegexProse('<面板>内</面板>', [{ ...panel(DOT), replaceString: widget + '<script>const v=\'$1\'</script>' }], {}, 1);
+  const srcdoc = (h.html.match(/srcdoc="([^"]*)"/) || [, ''])[1];
+  check('[卡片控件] 带脚本卡片同样保留控件', ['&lt;button', '&lt;input', '&lt;textarea', '&lt;svg', '&lt;br'].every(tag => srcdoc.includes(tag)));
+
+  const notes1 = [];
+  const css1 = safeCss("@import url('https://x/a.css'); .card{color:red} body{margin:0}", 'stylesheet', true, notes1);
+  check('[样式降级] @import 只跳行，其余样式保留', css1.includes('.card{color:red}') && !/@import/i.test(css1) && notes1.length === 1);
+
+  const notes2 = [];
+  const css2 = safeCss('.a{color:red} @supports ((-webkit-background-clip: text) or (background-clip: text)) { .b{x:1} } .c{color:blue}', 'stylesheet', true, notes2);
+  check('[样式降级] 解析不了的规则只丢那一条', css2.includes('.a{color:red}') && css2.includes('.c{color:blue}'));
+
+  const notes3 = [];
+  const css3 = safeCss('.a{background:url(local.png)} .b{color:red}', 'stylesheet', true, notes3);
+  check('[样式降级] 不安全 url 只丢所属规则', !css3.includes('.a') && css3.includes('.b{color:red}'));
+
+  check('[样式降级] html/body 仍被限定到作用域', !/\bhtml\b|\bbody\b/i.test(safeCss('html{color:red}body{color:blue}', 'stylesheet', true, [])));
+
+  let strict = false;
+  try { safeCss('color: expression(alert(1))', 'declarationList', true); } catch { strict = true; }
+  check('[样式降级] 单条声明仍然严格', strict);
+
+  const i = renderRegexProse('<面板>好</面板>', [{ ...panel(DOT), replaceString: '<div class="keep"><script src="https://x/a.js"></script><script>const t=\'$1\'</script></div>' }], {}, 1);
+  check('[降级说明] 不再印进正文', !i.html.includes('外部脚本') && i.html.includes('data-regex-card') && /外部脚本/.test(i.notes.join('')));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);

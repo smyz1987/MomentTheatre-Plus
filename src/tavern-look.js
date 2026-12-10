@@ -1,5 +1,6 @@
 // 读取酒馆当前外观（全局字体与主题色），让番外阅读区与面板跟随酒馆，而不是固定用系统默认。
 // 只在渲染时读取一次计算样式，不挂任何全局监听，避免拖慢酒馆。
+import { splitSelectorList } from './scope-css.js';
 
 const FALLBACK_FONT = 'system-ui,sans-serif';
 const FALLBACK_PAPER = '#F9F8F6';
@@ -573,22 +574,6 @@ export function scopeTavernCss(css, limit = 26000) {
 }
 
 const CHROME_SELECTOR = /\.avatar|\bavatar\b|swipe_|textarea|\bbutton\b|mes_edit|extraMesButtonsHint|mesIDDisplay|tokenCounter|mes_timer|\.name_text/i;
-
-// 选择器列表按逗号拆，但括号/方括号/引号内的逗号不算分隔（:is(a,b) 是一个整体）。
-function splitSelectorList(selector) {
-  const parts = [];
-  let depth = 0, quote = '', buffer = '';
-  for (const ch of selector) {
-    if (quote) { buffer += ch; if (ch === quote) quote = ''; continue; }
-    if (ch === '"' || ch === "'") { quote = ch; buffer += ch; continue; }
-    if (ch === '(' || ch === '[') depth++;
-    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
-    if (ch === ',' && !depth) { parts.push(buffer); buffer = ''; continue; }
-    buffer += ch;
-  }
-  parts.push(buffer);
-  return parts;
-}
 
 // 酒馆聊天区的按钮、头像、编辑框、楼层号在阅读区本来就不存在，留着只会把 CSS 撑爆、
 // 触发长度截断把真正的正文装饰挤掉。这里只摘掉界面部件那几条选择器：

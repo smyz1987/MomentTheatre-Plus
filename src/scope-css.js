@@ -1,5 +1,21 @@
 // 有些浏览器版本对 @scope 支持不完整，整块样式会被直接忽略。
 // 这里改成给每条规则手工加根选择器前缀，行为等价且兼容性更稳。
+// 选择器列表按逗号拆，但括号/方括号/引号内的逗号不算分隔（:is(a, b) 是一个整体）。
+export function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0, quote = '', buffer = '';
+  for (const ch of selector) {
+    if (quote) { buffer += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; buffer += ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth) { parts.push(buffer); buffer = ''; continue; }
+    buffer += ch;
+  }
+  parts.push(buffer);
+  return parts;
+}
+
 export function scopeCss(css, root, rootClasses = []) {
   const rootPattern = rootClasses.length ? new RegExp(`^(${rootClasses.map(name => `.${name}`).join('|')})\\b`) : null;
   const mapPart = part => {
@@ -11,7 +27,7 @@ export function scopeCss(css, root, rootClasses = []) {
     if (lead) return `${root}${text}`;
     return `${root} ${text}`;
   };
-  const mapSelector = selector => selector.split(',').map(mapPart).filter(Boolean).join(',');
+  const mapSelector = selector => splitSelectorList(selector).map(mapPart).filter(Boolean).join(',');
   let out = '';
   let buffer = '';
   const frame = [];

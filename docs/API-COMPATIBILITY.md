@@ -136,7 +136,7 @@
 
 正文阅读先移除大小写不敏感的 think／thinking／cot 标签块和多行 HTML 注释，再顺序匹配所选正则。未闭合的默认思考／注释块隐藏至结尾。支持裸表达式和 /pattern/flags、编号与命名捕获、$0、$&、{{match}}、trimStrings；宏只支持 char、user、newline、noop，并处理 substituteRegex 的替换／转义模式。不执行 EJS、变量脚本或其他未知宏；不声称完整兼容复杂预设生态。无效规则只记录并显示错误，其他规则与原文保留。
 
-正则替换产生的 HTML 用 sanitize-html 白名单清理，CSS 经 css-tree 检查并限定到各自 `.preset-markup[data-regex-block]`；支持常见文首卡片、图片、字体和布局，不执行 JavaScript、事件处理器、iframe、表单或外部 CSS 导入。模型未经过规则转换的 HTML 仍转义成文字。阅读 iframe 和独立正文导出均使用相同的无脚本内容安全策略。第三方依赖已内置，不需酒馆服务器安装 npm 包；本地重建依赖需 Node 22.12 及以上。
+正则替换产生的 HTML 用 sanitize-html 白名单清理，CSS 经 css-tree 检查并限定到各自 `.preset-markup[data-regex-block]`；规则自带的状态栏、小手机、选单类卡片额外放行 button／input／select／option／label／textarea／br／svg 及其展示属性（事件属性、javascript: 地址、外链脚本仍被剥离），否则控件与隐藏数据节点会被整段吃掉。样式表按顶层块逐条校验：@import 外链字体表与解析不了的规则只丢自己那一条，其余样式保留。模型未经过规则转换的 HTML 仍转义成文字。阅读 iframe 和独立正文导出均使用相同的无脚本内容安全策略。第三方依赖已内置，不需酒馆服务器安装 npm 包；本地重建依赖需 Node 22.12 及以上。
 
 正文 sourceContent 保留完整生成回复（含标题标签、草稿与思考），正文编辑保存后 content 直接保存完整输入，显示由规则派生，过滤不改持久化或备份。现有生成字数／续写／总结逻辑未改为“过滤后内容”。章节保存 readingRegex 快照，后续改规则不重写旧作品；升级前已丢失的原文无法补回。
 
@@ -166,7 +166,7 @@
 
 以下覆盖 1.0.8／1.0.9 正文“不执行脚本”的旧边界：所选预设与角色正则中原有的内联经典 JavaScript 可在独立卡片 iframe 内运行。先从替换模板提取脚本并赋予随机标记，再插入模型捕获内容并清理 HTML，最后只恢复这些已登记的脚本。模型原文中的 script、事件处理器、外部 iframe 不被授权。模板可把 $1 放在 template 等数据节点，脚本通过 document.currentScript、previousElementSibling、querySelector 与 DOM 构建卡片；可带 HTML 文档壳或代码围栏。
 
-每张脚本卡片仅 allow-scripts，不带 allow-same-origin；不能访问父页面、localStorage、酒馆上下文或酒馆助手。CSP 只允许带随机 nonce 的内联脚本，禁止 connect、嵌套 frame、object、form、base，不开放外部脚本、eval、内联事件处理器或外部 CSS import。直接在脚本代码中插入 $1／{{match}} 会跳过该脚本并显示说明，避免模型文本进入可执行代码；把数据放进模板节点。脚本新建的图片和字体仍可从 HTTP(S) 加载。
+每张脚本卡片仅 allow-scripts，不带 allow-same-origin；不能访问父页面、localStorage、酒馆上下文或酒馆助手。CSP 只允许带随机 nonce 的内联脚本，禁止 connect、嵌套 frame、object、form、base，不开放外部脚本、eval、内联事件处理器或外部 CSS import。脚本代码里的 $1／$&／命名捕获／{{match}}／{{char}}／{{user}} 会先按所在字面量语境转义再注入（字符串内转义换行与引号并把 < 写成 \u003c，字符串外注入整串 JSON 字面量，注释里的占位不动），模型文本因此仍不会变成可执行代码；带 src 的外部脚本整段不加载。降级说明（外部脚本、@import 字体表、个别解析不了的样式规则）只写入报错记录，不再印进正文末尾。脚本新建的图片和字体仍可从 HTTP(S) 加载。
 
 外层阅读文档只执行固定的尺寸／错误转发桥接脚本，清理规则保持启用，脚本 CSP 使用 nonce。含卡片时该外层使用 allow-scripts allow-same-origin，避免 Chromium 双层不透明 srcdoc 的显示空白；不把任何规则脚本放入该层。子卡片仍是独立不透明源，postMessage 必须匹配卡片窗口与随机 ID；应用错误接收必须匹配阅读窗口与 token。尺寸上限 2400px，超出在卡片内滚动。脚本异常在卡片显示并写入报错记录，不弹顶部提示。无脚本正文／小手机保持原来的无脚本 iframe，HTML 作品模式保持原实现。
 

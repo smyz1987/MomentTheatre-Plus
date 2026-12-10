@@ -8,7 +8,7 @@ const str = (x, max = 100000) => typeof x === 'string' ? x.slice(0, max) : '';
 export function normalizeRegexRules(rules) {
   return (Array.isArray(rules) ? rules : []).slice(0, 200).map((r, i) => ({
     id: str(r.id, 160) || `rule-${i}`, scriptName: str(r.scriptName, 120) || `正则 ${i + 1}`,
-    findRegex: str(r.findRegex, 20000), replaceString: str(r.replaceString),
+    findRegex: str(r.findRegex, 20000), replaceString: str(r.replaceString, 400000),
     trimStrings: (Array.isArray(r.trimStrings) ? r.trimStrings : []).slice(0, 100).map(x => str(x, 2000)),
     disabled: r.disabled === true, placement: (Array.isArray(r.placement) ? r.placement : [2]).map(Number).filter(Number.isFinite),
     markdownOnly: r.markdownOnly === true, promptOnly: r.promptOnly === true, runOnEdit: r.runOnEdit === true,
@@ -51,6 +51,53 @@ function macros(value, snapshot, escaped = false) {
 export function compileRuleRegex(rule, snapshot = {}) {
   return compileRegex(rule.substituteRegex ? macros(rule.findRegex, snapshot, rule.substituteRegex === 2) : rule.findRegex);
 }
+// 角色自带正则（状态栏、小手机、选单）常把捕获写进脚本源码里，例如 const t='$1'。
+// 先扫出字符串字面量区间，注入时按所处语境转义，这样捕获内容既不会截断字面量，
+// 也不会带出 </script>。字面量之外的位置一律注入整串 JSON 字面量，模型文本不当代码跑。
+const TOKEN = /\{\{match\}\}|\$(\d+)|\$<([^>]+)>|\$&|\{\{(char|user|newline|noop)\}\}/gi;
+function literalSpans(code) {
+  const spans = [];
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '/' && code[i + 1] === '/') {
+      const end = code.indexOf('\n', i);
+      spans.push({ comment: true, start: i, end: end < 0 ? code.length : end });
+      i = end < 0 ? code.length : end; continue;
+    }
+    if (ch === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2);
+      spans.push({ comment: true, start: i, end: end < 0 ? code.length : end });
+      i = end < 0 ? code.length : end + 1; continue;
+    }
+    if (ch !== '"' && ch !== "'" && ch !== '`') continue;
+    const start = ++i;
+    while (i < code.length && code[i] !== ch) i += code[i] === '\\' ? 2 : 1;
+    spans.push({ quote: ch, start, end: Math.min(i, code.length) });
+  }
+  return spans;
+}
+const jsLiteral = value => JSON.stringify(String(value)).replace(/</g, '\\u003c');
+function jsInside(quote, value) {
+  let out = String(value).replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n')
+    .replace(/[\u2028\u2029]/g, mark => mark === '\u2028' ? '\\u2028' : '\\u2029').replace(/</g, '\\u003c');
+  if (quote === "'") out = out.replace(/'/g, "\\'");
+  else if (quote === '"') out = out.replace(/"/g, '\\"');
+  else out = out.replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+  return out;
+}
+function fillScript(code, resolve) {
+  const spans = literalSpans(code);
+  let out = '', last = 0;
+  for (const match of code.matchAll(TOKEN)) {
+    const value = resolve(match[0]);
+    if (value === undefined) continue;
+    const span = spans.find(item => match.index >= item.start && match.index < item.end);
+    if (span?.comment) continue;
+    out += code.slice(last, match.index) + (span ? jsInside(span.quote, value) : jsLiteral(value));
+    last = match.index + match[0].length;
+  }
+  return out + code.slice(last);
+}
 function sliceSegments(parts, start, end) {
   let offset = 0;
   return parts.flatMap(part => {
@@ -62,7 +109,8 @@ export function transformProse(raw, rules = [], snapshot = {}) {
   const filtered = stripDefaultFilters(raw), body = extractTitle(filtered, 'prose').content;
   const trace = { input: String(raw ?? '').length, filtered: filtered.length, body: body.length, rules: [] };
   let parts = [{ text: body, html: false }];
-  const warnings = [], scripts = [];
+  // warnings = 这条正则整条没跑成；notes = 卡片照常显示，只是某一处降级（外部脚本、@import 字体表等）。
+  const warnings = [], notes = [], scripts = [];
   for (const rule of normalizeRegexRules(rules)) {
     if (rule.disabled) continue;
     const step = { number: trace.rules.length + 1, before: parts.reduce((n,p) => n + p.text.length, 0), matches: 0 };
@@ -75,20 +123,27 @@ export function transformProse(raw, rules = [], snapshot = {}) {
         const offset = args.at(groups ? -3 : -2), captures = args.slice(0, groups ? -3 : -2);
         next.push(...sliceSegments(parts, last, offset));
         const ownScripts = [];
-        // Authorize literal rule scripts before inserting any model captures.
-        // Captured scripts and event handlers still go through the sanitizer.
-        const template = rule.replaceString.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (_, attrs, code) => {
-          if (/\bsrc\s*=/i.test(attrs) || /\$(?:\d+|<[^>]+>|&)|\{\{match\}\}/i.test(code)) {
-            warnings.push('正则「' + rule.scriptName + '」的外部脚本或脚本内捕获替换不受支持，请把数据放在 HTML 模板中。'); return '';
-          }
-          const script = {id:cardToken(),code}; ownScripts.push(script); scripts.push(script);
-          return '<span data-regex-script="' + script.id + '"></span>';
-        });
-        const replacement = template.replace(/\{\{match\}\}/gi, '$0').replace(/\$(\d+)|\$<([^>]+)>|\$&/g, (token, num, name) => {
-          let capture = String(name ? groups?.[name] ?? '' : captures[token === '$&' ? 0 : Number(num)] ?? '');
+        const trimmed = value => {
+          let capture = String(value ?? '');
           for (const trim of rule.trimStrings) capture = capture.replaceAll(macros(trim, snapshot), '');
           return capture;
+        };
+        const resolve = token => {
+          if (token === '$&' || /^\{\{match\}\}$/i.test(token)) return trimmed(args[0]);
+          const numbered = token.match(/^\$(\d+)$/); if (numbered) return trimmed(captures[Number(numbered[1])]);
+          const named = token.match(/^\$<([^>]+)>$/); if (named) return trimmed(groups?.[named[1]]);
+          const macro = token.match(/^\{\{(char|user|newline|noop)\}\}$/i)?.[1]?.toLowerCase();
+          return macro ? ({ char: snapshot.character?.name || '角色', user: snapshot.persona?.name || '我', newline: '\n', noop: '' })[macro] : undefined;
+        };
+        // 规则自带的脚本按字面授权；模型捕获只作为字符串值注入，不作为代码拼接。
+        const template = rule.replaceString.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (_, attrs, code) => {
+          if (/\bsrc\s*=/i.test(attrs)) {
+            notes.push('正则「' + rule.scriptName + '」引用了外部脚本（src），阅读沙箱不加载远程 JS；卡片其余内容照常显示。'); return '';
+          }
+          const script = {id:cardToken(),code:fillScript(code, resolve)}; ownScripts.push(script); scripts.push(script);
+          return '<span data-regex-script="' + script.id + '"></span>';
         });
+        const replacement = template.replace(TOKEN, token => resolve(token) ?? token);
         const html = /<\/?[a-z][\s\S]*?>/i.test(rule.replaceString) || sliceSegments(parts, offset, offset + args[0].length).some(p => p.html);
         const inherited = sliceSegments(parts, offset, offset + args[0].length).find(p => p.card);
         const card = inherited?.card || (ownScripts.length ? cardToken() : undefined);
@@ -101,11 +156,37 @@ export function transformProse(raw, rules = [], snapshot = {}) {
     } catch (error) { warnings.push(`正则「${rule.scriptName}」未应用：${error.message}`); }
     step.after = parts.reduce((n,p) => n + p.text.length, 0); trace.rules.push(step);
   }
-  return { parts, warnings, scripts, trace };
+  return { parts, warnings, notes, scripts, trace };
 }
-function safeCss(css, context = 'stylesheet', scoped = true) {
-  if (css.length > 100000 || /<\/style|expression\s*\(/i.test(css)) throw new Error('美化样式包含不支持的内容');
-  const tree = parse(css, { context, parseCustomProperty: true, onParseError: e => { throw e; } });
+// 状态栏、小手机、选单这类自带正则的卡片靠原生控件承载交互与数据，
+// 精简白名单会把按钮、输入、下拉和隐藏 textarea 整段吃掉，卡片就只剩壳。
+const WIDGET_TAGS = ['br', 'wbr', 'button', 'input', 'textarea', 'select', 'option', 'optgroup', 'label', 'fieldset', 'legend', 'progress', 'meter', 'output',
+  'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'use', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'text', 'tspan'];
+const WIDGET_ATTRIBUTES = ['type', 'value', 'checked', 'disabled', 'readonly', 'required', 'multiple', 'selected', 'placeholder', 'name', 'min', 'max', 'step', 'rows', 'cols', 'maxlength', 'minlength', 'size', 'wrap', 'autocomplete',
+  'viewBox', 'preserveAspectRatio', 'xmlns', 'version', 'd', 'points', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-opacity', 'opacity', 'transform', 'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'attributeName', 'dur', 'from', 'to', 'values', 'begin', 'repeatCount'];
+// 整张样式表按顶层语句／规则块切开，逐块校验：一处写不下去的语法（@supports 嵌套、
+// 自定义函数等）过去会让整个卡片失去样式，正文挤成一团；现在只丢那一块。
+function cssBlocks(css) {
+  const out = [];
+  let depth = 0, start = 0, quote = '', line = false, block = false;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; continue; }
+    if (line) { if (ch === '\n') line = false; continue; }
+    if (block) { if (ch === '*' && css[i + 1] === '/') { block = false; i++; } continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '/' && css[i + 1] === '/') { line = true; i++; continue; }
+    if (ch === '/' && css[i + 1] === '*') { block = true; i++; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth <= 0) { depth = 0; out.push(css.slice(start, i + 1)); start = i + 1; } }
+    else if (ch === ';' && !depth) { out.push(css.slice(start, i + 1)); start = i + 1; }
+  }
+  const tail = css.slice(start);
+  if (tail.trim()) out.push(tail);
+  return out;
+}
+function renderCss(css, context, scoped) {
+  const tree = parse(css, { context, parseCustomProperty: true, onParseError: error => { throw error; } });
   walk(tree, node => {
     if (scoped && node.type === 'TypeSelector' && /^(html|body)$/i.test(node.name)) { node.type = 'PseudoClassSelector'; node.name = 'scope'; node.children = null; }
     if (scoped && node.type === 'PseudoClassSelector' && node.name === 'root') node.name = 'scope';
@@ -114,25 +195,40 @@ function safeCss(css, context = 'stylesheet', scoped = true) {
   });
   const result = generate(tree); if (/<\/style/i.test(result)) throw new Error('不支持的样式结束标记'); return result;
 }
-function cleanMarkup(joined, warnings, scoped) {
+export function safeCss(css, context = 'stylesheet', scoped = true, notes = null) {
+  if (css.length > 400000 || /<\/style|expression\s*\(/i.test(css)) throw new Error('美化样式包含不支持的内容');
+  if (context !== 'stylesheet' || !notes) return renderCss(css, context, scoped);
+  const kept = [];
+  let imports = 0, dropped = 0;
+  for (const chunk of cssBlocks(css)) {
+    const text = chunk.trim();
+    if (!text) continue;
+    if (/^@import\b/i.test(text)) { imports++; continue; }
+    try { kept.push(renderCss(text, context, scoped)); } catch { dropped++; }
+  }
+  if (imports) notes.push('样式里的 @import 外链（字体表）在沙箱内取不到，已跳过这些行；卡片其余样式保留。');
+  if (dropped) notes.push('样式有 ' + dropped + ' 处语法无法解析，已只跳过这些规则。');
+  return kept.join('\n');
+}
+function cleanMarkup(joined, warnings, notes, scoped, widgets = false) {
   const styles = [];
   const input = joined.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, css) => {
-    try { styles.push(safeCss(css, 'stylesheet', scoped)); } catch(error) { warnings.push(error.message); } return '';
+    try { styles.push(safeCss(css, 'stylesheet', scoped, notes)); } catch(error) { warnings.push(error.message); } return '';
   });
   const content = sanitizeHtml(input, {
-    allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'details', 'summary', 'del', 'template'],
-    allowedAttributes: { '*': ['class','id','style','title','aria-*','data-*'], img: ['src','alt','width','height','loading','referrerpolicy'], details:['open'], td:['colspan','rowspan'], th:['colspan','rowspan'] },
-    nonTextTags: ['script','style','textarea','option','title'],
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'details', 'summary', 'del', 'template', ...(widgets ? WIDGET_TAGS : [])],
+    allowedAttributes: { '*': ['class','id','style','title','aria-*','data-*', ...(widgets ? WIDGET_ATTRIBUTES : [])], img: ['src','alt','width','height','loading','referrerpolicy'], details:['open'], td:['colspan','rowspan'], th:['colspan','rowspan'] },
+    nonTextTags: widgets ? ['script','style','title'] : ['script','style','textarea','option','title'],
     allowedSchemes: ['https','http'], allowProtocolRelative: false, parseStyleAttributes: false,
     transformTags: { '*': (tagName, attrs) => {
-      if (attrs.style) { try { attrs.style = safeCss(attrs.style, 'declarationList', scoped); } catch(error) { delete attrs.style; warnings.push(error.message); } }
+      if (attrs.style) { try { attrs.style = safeCss(attrs.style, 'declarationList', scoped); } catch(error) { delete attrs.style; notes.push(error.message); } }
       return { tagName, attribs: tagName === 'img' ? { ...attrs, loading:'lazy', referrerpolicy:'no-referrer' } : attrs };
     } },
   });
   return {content, css:styles.join('\n')};
 }
 export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken()) {
-  const { parts, warnings, scripts, trace } = transformProse(raw, rules, snapshot);
+  const { parts, warnings, notes, scripts, trace } = transformProse(raw, rules, snapshot);
   const prose = text => text.split(/\n\s*\n/).filter(p => p.trim()).map(p => {
     const lines = p.split('\n');
     // 整段每行都以 > 开头才算引用块（与酒馆 markdown 一致），主题能把引用画成卡片。
@@ -142,7 +238,7 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
     }
     return '<p class="paragraph">' + renderProseInline(p) + '</p>';
   }).join('');
-  if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,cards:0,trace};
+  if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,notes:[...new Set(notes)],cards:0,trace};
   const unfence = text => text.replace(/^\s*\x60\x60\x60(?:html)?\s*\n?|\n?\x60\x60\x60\s*$/gi, '');
   const fragments = [], cards = [];
   for (let i=0;i<parts.length;i++) {
@@ -150,15 +246,15 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
     if (!part.card) { fragments.push(part.html ? unfence(part.text) : prose(part.text)); continue; }
     let text = part.text;
     while (parts[i+1]?.card === part.card) text += parts[++i].text;
-    const cleaned = cleanMarkup(unfence(text), warnings, false);
+    const cleaned = cleanMarkup(unfence(text), warnings, notes, false, true);
     cards.push({id:part.card, html:cardFrame(cleaned.content, cleaned.css, scripts, nonce, part.card, part.name)});
     fragments.push('<span data-regex-frame="' + part.card + '"></span>');
   }
   // Parse static header/footer markup together, preserving containers across prose.
   const key = 'regex-' + chapter + '-1';
-  const cleaned = cleanMarkup(fragments.join(''), warnings, true);
+  const cleaned = cleanMarkup(fragments.join(''), warnings, notes, true, true);
   let content = cleaned.content;
   for (const card of cards) content = content.replace('<span data-regex-frame="' + card.id + '"></span>', () => card.html);
   const html = '<div class="preset-markup" data-regex-block="' + key + '">' + (cleaned.css ? '<style>' + scopeCss(cleaned.css, '[data-regex-block="' + key + '"]', ['preset-markup']) + '</style>' : '') + content + '</div>';
-  return {html, warnings:[...new Set(warnings)], cards:cards.length,trace};
+  return {html, warnings:[...new Set(warnings)], notes:[...new Set(notes)], cards:cards.length,trace};
 }

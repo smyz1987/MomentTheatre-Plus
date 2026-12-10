@@ -309,6 +309,7 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
         }
         const rendered = renderRegexProse(segment.text, chapter.readingRegex, story.snapshot || {}, n, nonce);
         cards += rendered.cards || 0;
+        if (rendered.notes?.length) onWarnings?.(rendered.notes);
         if (rendered.warnings.length) { onWarnings?.(rendered.warnings); return rendered.html + rendered.warnings.map(w => `<p class="diagnostic">${escapeHtml(w)}</p>`).join(''); }
         return rendered.html;
       }).join('');
@@ -335,6 +336,7 @@ export function renderReader(story, theme, chapterIndex = null, themeForChapter 
         if (options.rawChapters?.includes(n)) content = `<pre class="paragraph raw-prose">${escapeHtml(originalProse(chapter))}</pre>`;
         else if (options.emptyNotice !== false) content = `<p class="diagnostic">${escapeHtml(issue.message)}请在瞬息中打开这篇作品，选择直接阅读原文，或从编辑中查看。</p>`;
       }
+      if (rendered.notes?.length) onWarnings?.(rendered.notes);
       if (rendered.warnings.length) {
         onWarnings?.(rendered.warnings);
         content += rendered.warnings.map(w => `<p class="diagnostic">${escapeHtml(w)}</p>`).join('');
