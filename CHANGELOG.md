@@ -1,3 +1,9 @@
+# 1.4.14 · 2026-12-10
+
+- **跟随酒馆时字体重新强制跟随**（用户报「字体没跟随酒馆，变回默认字体」，他酒馆一直用汇文明朝体）。1.4.8 做「让位给主题」时，把 1.3.27 起的 `font-family:var(--reader-font)!important` 连同字号一起关掉了：主题的 `.mes_text{font-family:var(--ml-display-font)}` 值是 `"PingFang SC","Microsoft YaHei",serif`，安卓上这两个都不存在 → 直接掉宋体。现在**只让字号/行高/内缩让位，字体仍然跟随酒馆实测值**（`getComputedStyle(#chat).fontFamily`），关掉「跟随酒馆字体」时才交回主题自选。
+- **字号改成量酒馆实际值**（用户报「酒馆字体明显没番外字体大」）。阅读区原来固定 `--reader-size:17px`，而酒馆正文由主题 cqi + ST 自身字号决定（手机上通常 15px 上下），所以番外永远大一截。新增 `tavernFontSize()`：跟随酒馆且有结构皮肤时，量 `#chat .mes .mes_text` 的计算字号作为 `--reader-size`；量不到、元素不存在或结果不是 px 就回落到主题字号，不瞎猜。分章字号滑杆优先级不变（它带 `!important`，仍能量身放大）。
+- 自检扩到 222 项（新增：跟随后字体强制仍在、关跟随后交回主题、14px 强制没复活、字号量取四种边界）。
+
 # 1.4.13 · 2026-12-10
 
 - **修「跟随酒馆（晨计）时头图压在正文上、标题区糊成一团」**：晨计把头图留白写成 `#chat .mes[is_user="false"]:has(.mes_reasoning_details[data-state="none"]) .mes_text { padding-block-start: … }`，而阅读区的结构皮肤只有 `.tavern-chat > .mes > .mes_block > .mes_text`，**既没有 `is_user` 属性，也没有思维链节点**，`:has()` 判定失败 → 整条留白规则不生效 → 主题的头图装饰直接盖在第一段上。现在结构里补上 `is_user="false"` 与 `<div class="mes_reasoning_details" data-state="none">`，并给这个占位加 `display:none!important`（`display:none` 仍参与 `:has()` 匹配，不会显形）。同时确认没有重复补偿：阅读区不会再叠加 `.chapter{padding-top:…}`。

@@ -462,6 +462,12 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     check('[晨计] 主题确实靠 is_user + 思维链标记决定头图留白', /\[is_user="false"\]:has\(\.mes_reasoning_details\[data-state="none"\]\)[^{]*\{[^}]*padding-block-start/.test(native));
     check('[晨计] 阅读区结构带上了这两个标记', html.includes('is_user="false"') && html.includes('class="mes_reasoning_details" data-state="none"'));
     check('[晨计] 思维链占位不会自己显形', flat(html).includes('.mes_reasoning_details{display:none!important}'));
+    // 1.4.8 让位给主题时把字体强制一起关了，手机上就掉回系统默认（汇文明朝体这类本地字体名主题里没有）
+    check('[晨计] 跟随酒馆时字体仍然强制跟随（不被主题的 serif 顶掉）', html.includes('font-family:var(--reader-font)!important'));
+    const noFollow = renderReader({ title: 't', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。', complete: true }] },
+      { id: 'x', css: '', native, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false, followFont: false });
+    check('[晨计] 关掉跟随后才让主题自选字体', !noFollow.includes('font-family:var(--reader-font)!important'));
+    check('[晨计] 字号仍让给主题（内置 14px 强制没有回来）', !/\.prose-chapter,\.paragraph\{font-size:calc\(14px/.test(flat(noFollow).replace(/\s/g, '')));
   }
 }
 
@@ -561,6 +567,27 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
 
   const o5 = renderRegexProse('<面板><style>.a{color:red}</style><p>配对正文</p></面板>', [{ ...panel(DOT), replaceString: '<div><p>$1</p></div>' }], {}, 1);
   check('[样式语境] 配对正常的捕获不受影响', o5.html.includes('配对正文'));
+}
+
+// ---------- O. 跟随酒馆时字号要量酒馆实际值，不能固定 17px ----------
+{
+  const { tavernFontSize } = await import(src('tavern-look.js'));
+  const realDocument = globalThis.document, realComputed = globalThis.getComputedStyle;
+  const withEnv = (doc, computed, run) => {
+    globalThis.document = doc; globalThis.getComputedStyle = computed;
+    try { return run(); } finally { globalThis.document = realDocument; globalThis.getComputedStyle = realComputed; }
+  };
+  check('[字号] 没有页面时回落到主题字号', withEnv(undefined, undefined, () => tavernFontSize('16px') === '16px'));
+  check('[字号] 量到酒馆正文实际字号', withEnv(
+    { body: {}, querySelector: selector => (selector.includes('mes_text') ? { tag: 'mes_text' } : {}) },
+    node => ({ fontSize: node && node.tag === 'mes_text' ? '15.2px' : '17px' }),
+    () => tavernFontSize('17px') === '15.2px'));
+  check('[字号] 量不到元素时不瞎猜', withEnv(
+    { body: {}, querySelector: () => null }, () => ({ fontSize: '15px' }),
+    () => tavernFontSize('16px') === '16px'));
+  check('[字号] 非 px 计算值不当字号用', withEnv(
+    { body: {}, querySelector: () => ({}) }, () => ({ fontSize: 'calc(1rem + 2px)' }),
+    () => tavernFontSize('17px') === '17px'));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);

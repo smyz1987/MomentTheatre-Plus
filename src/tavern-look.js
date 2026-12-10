@@ -82,6 +82,17 @@ export function tavernFontFamily(fallback = FALLBACK_FONT) {
   } catch { return fallback; }
 }
 
+// 酒馆正文的实际字号：主题里的 cqi/em 与 ST 自身的 #chat 字号一起决定。阅读区不量这一把，
+// 就会固定用主题的 17px，手机上比酒馆明显大一截。
+export function tavernFontSize(fallback = '17px') {
+  if (!safe()) return fallback;
+  try {
+    const node = document.querySelector('#chat .mes .mes_text') || document.querySelector('#chat');
+    const size = node ? getComputedStyle(node).fontSize : '';
+    return /^\d+(?:\.\d+)?px$/.test(size) ? size : fallback;
+  } catch { return fallback; }
+}
+
 // 主题没有指定具体字体时（系统默认那些）才跟随酒馆，保留主题作者自选的字体。
 export function usesGenericFont(value) {
   const text = String(value || '').trim();
