@@ -39,16 +39,16 @@ export function stripDefaultFilters(text) {
 // 酒馆渲染的最后一步是 DOMPurify：未知标签整个摘掉、里面的文字留下。阅读区过去把正文
 // 整体转义，于是 <content>、<slate>、<scene_title> 这类预设容器标签在番外里露出尖括号
 // （他 3077 条真实消息里 49.4% 受影响）。这一步必须放在正则跑完之后，否则预设用来匹配
-// 容器标签的美化会整批失效；已登记的中插卡片标签由 keepTags 传入，不参与剥离。
+// 容器标签的美化会整批失效。这里也没有“保留名单”：正文走 MarkdownIt html:false，
+// 留下来的标签只会变成尖括号文字；中插卡片的归一化在分节阶段就做完了，轮不到这一步。
 export const KNOWN_TAGS = new Set([...sanitizeHtml.defaults.allowedTags,
   'html', 'head', 'body', 'main', 'br', 'wbr', 'button', 'input', 'textarea', 'select', 'option', 'optgroup', 'label',
   'fieldset', 'legend', 'progress', 'meter', 'output', 'style', 'script', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse',
   'line', 'polyline', 'polygon', 'defs', 'use', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask', 'tspan',
   'video', 'source', 'track', 'iframe', 'object', 'embed', 'noscript', 'link', 'meta', 'title', 'template']);
-export function hideUnknownTags(text, keepTags) {
-  const keep = keepTags instanceof Set ? keepTags : new Set(Array.isArray(keepTags) ? keepTags : []);
+export function hideUnknownTags(text) {
   return String(text ?? '').replace(/<\/?\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\b[^>]*>/g, (whole, name) =>
-    KNOWN_TAGS.has(name.toLowerCase()) || keep.has(name.toLowerCase()) ? whole : '');
+    KNOWN_TAGS.has(name.toLowerCase()) ? whole : '');
 }
 export function compileRegex(expression) {
   const source = String(expression || '');
@@ -258,13 +258,27 @@ export function safeCss(css, context = 'stylesheet', scoped = true, notes = null
   if (dropped) notes.push('样式有 ' + dropped + ' 处语法无法解析，已只跳过这些规则。');
   return kept.join('\n');
 }
+// 状态栏／小剧场这类插件格式会输出自己的容器标签（<lines>、<status>、<orange>…），
+// 并配套写 lines{…} 这类选择器。sanitize-html 的默认表不认它们，标签被摘掉而 CSS 留下，
+// 选择器指向空气——就是"末尾说替换不受支持、显示不完全成功"的另一半。
+// 只放行「KNOWN_TAGS 里完全没有的名字」：script／iframe／button 这些已知危险标签依旧由原表白名单管着。
+// xmp／plaintext 这类「裸文本」元素会把后面的标记当成自己的文字，等于整段吞掉，和 script 一样必须挡住。
+const NEVER_EXTRA_TAGS = new Set([...RAW_TEXT, 'plaintext', 'math', 'annotation-xml', 'annotation-svg', 'foreignobject', 'frame', 'portal', 'marquee']);
+function extraTags(html) {
+  const out = [];
+  for (const m of String(html).matchAll(/<\s*\/?\s*([a-zA-Z][a-zA-Z0-9_-]{1,24})\b/g)) {
+    const name = m[1].toLowerCase();
+    if (!KNOWN_TAGS.has(name) && !NEVER_EXTRA_TAGS.has(name) && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
 function cleanMarkup(joined, warnings, notes, scoped, widgets = false) {
   const styles = [];
   const input = joined.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, css) => {
     try { styles.push(safeCss(css, 'stylesheet', scoped, notes)); } catch(error) { warnings.push(error.message); } return '';
   });
   const content = sanitizeHtml(input, {
-    allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'details', 'summary', 'del', 'template', ...(widgets ? WIDGET_TAGS : [])],
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'details', 'summary', 'del', 'template', ...(widgets ? WIDGET_TAGS : []), ...extraTags(input)],
     allowedAttributes: { '*': ['class','id','style','title','aria-*','data-*', ...(widgets ? WIDGET_ATTRIBUTES : [])], img: ['src','alt','width','height','loading','referrerpolicy'], details:['open'], td:['colspan','rowspan'], th:['colspan','rowspan'] },
     nonTextTags: widgets ? ['script','style','title'] : ['script','style','textarea','option','title'],
     allowedSchemes: ['https','http'], allowProtocolRelative: false, parseStyleAttributes: false,
@@ -275,7 +289,7 @@ function cleanMarkup(joined, warnings, notes, scoped, widgets = false) {
   });
   return {content, css:styles.join('\n')};
 }
-export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken(), options = {}) {
+export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = cardToken()) {
   const { parts, warnings, notes, scripts, trace } = transformProse(raw, rules, snapshot);
   const prose = text => text.split(/\n\s*\n/).filter(p => p.trim()).map(p => {
     const lines = p.split('\n');
@@ -284,7 +298,7 @@ export function renderRegexProse(raw, rules, snapshot, chapter = 1, nonce = card
       const inner = lines.map(line => line.replace(/^\s*>\s?/, '')).join('\n');
       return '<blockquote>' + prose(inner) + '</blockquote>';
     }
-    return '<p class="paragraph">' + renderProseInline(hideUnknownTags(p, options.keepTags)) + '</p>';
+    return '<p class="paragraph">' + renderProseInline(hideUnknownTags(p)) + '</p>';
   }).join('');
   if (!parts.some(part => part.html)) return {html:parts.map(part => prose(part.text)).join(''),warnings,notes:[...new Set(notes)],cards:0,trace};
   const unfence = text => text.replace(/^\s*\x60\x60\x60(?:html)?\s*\n?|\n?\x60\x60\x60\s*$/gi, '');

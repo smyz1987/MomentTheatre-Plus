@@ -590,6 +590,29 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     () => tavernFontSize('17px') === '17px'));
 }
 
+// ---------- Q. 1.4.16 插件格式标签在卡片/片段里活下来（白名单放在净化层，不在正文层） ----------
+{
+  const { renderRegexProse } = await import(src('preset-regex.js'));
+  const panel = find => ({ id: 'q', scriptName: '状态栏', findRegex: find, replaceString: '', placement: [2] });
+  const DOT = '<panel>([\\s\\S]*?)</panel>';
+
+  const styled = renderRegexProse('<panel>x</panel>', [{ ...panel(DOT), replaceString: '<style>lines{display:block;color:red}</style><lines>第一行\n第二行</lines>' }], {}, 1);
+  check('[插件格式] 正则输出的自定义标签不再被摘掉', styled.html.includes('<lines>') && styled.html.includes('第一行'));
+  check('[插件格式] 配套的自定义标签选择器留在样式里', /lines\s*\{/.test(styled.html));
+
+  const named = renderRegexProse('<panel>x</panel>', [{ ...panel(DOT), replaceString: '<div><names>齐喻</names><rows><marks>ok</marks></rows></div>' }], {}, 1);
+  check('[插件格式] 多层自定义标签一起保留', named.html.includes('<names>') && named.html.includes('<rows>') && named.html.includes('ok'));
+
+  const risky = renderRegexProse('<panel>x</panel>', [{ ...panel(DOT), replaceString: '<lines onclick="bad()" onmouseover="x"><status data-k="1">内</status></lines>' }], {}, 1);
+  check('[插件格式] 放行的只是标签，事件属性照旧剥掉', risky.html.includes('<lines>') && risky.html.includes('<status') && !risky.html.includes('onclick') && !risky.html.includes('bad()'));
+
+  const rawtext = renderRegexProse('<panel>x</panel>', [{ ...panel(DOT), replaceString: '<lines><xmp>甲</xmp><plaintext>乙</plaintext><math><mi>丙</mi></math>尾巴</lines>' }], {}, 1);
+  check('[插件格式] 裸文本类标签不随白名单放行，正文不被吞', !rawtext.html.includes('<xmp') && !rawtext.html.includes('<plaintext') && !rawtext.html.includes('<math') && rawtext.html.includes('尾巴'));
+
+  const plain = renderRegexProse('<panel>x</panel>', [{ ...panel(DOT), replaceString: '<details><summary>标题</summary><div style="color:red">正文</div></details>' }], {}, 1);
+  check('[插件格式] 已知标签行为不变', plain.html.includes('<details>') && plain.html.includes('正文'));
+}
+
 // ---------- P. 1.4.15 未知标签按酒馆口径剥掉（正则之后、剥标记不剥字） ----------
 {
   const { renderRegexProse, hideUnknownTags, KNOWN_TAGS } = await import(src('preset-regex.js'));
@@ -601,8 +624,13 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const b = renderRegexProse('<scene_title>雨夜</scene_title>\n\n<content>正文。</content>', [rule], {}, 1);
   check('[未知标签] 剥离发生在正则之后，容器标签美化不被打断', b.html.includes('class="scene"') && b.html.includes('雨夜') && !b.html.includes('&lt;content&gt;'));
 
-  const c = renderRegexProse('<orange>卡片内容</orange>', [], {}, 1, undefined, { keepTags: new Set(['orange']) });
-  check('[未知标签] 已登记的中插卡片标签不被剥', c.html.includes('orange'));
+  // 中插卡片标签在正文里同样只是文字：卡片归一化发生在分节之前，走到这里的 <orange>
+  // 都是“文字容器”写法（<orange>提醒</orange>）。留进白名单只会把尖括号印到屏幕上。
+  const c = renderRegexProse('<orange>卡片内容</orange>', [], {}, 1);
+  check('[未知标签] 中插卡片标签在正文里也不印尖括号', c.html.includes('卡片内容') && !c.html.includes('&lt;orange') && !c.html.includes('<orange>'));
+
+  const keepSrc = readFileSync(resolve(import.meta.dirname, '../src/reader.js'), 'utf8');
+  check('[未知标签] 阅读管线不再给正文传保留名单', !keepSrc.includes('keepTags'));
 
   const d = renderRegexProse('第一行<br>第二行', [], {}, 1);
   check('[未知标签] 已知 HTML 标签维持原有转义显示', d.html.includes('&lt;br&gt;'));
@@ -614,7 +642,7 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[未知标签] 带属性的未知标签整体剥掉', f.html.includes('心情很好') && !f.html.includes('&lt;status'));
 
   check('[未知标签] 白名单含正文常用标签', KNOWN_TAGS.has('br') && KNOWN_TAGS.has('div') && KNOWN_TAGS.has('svg') && !KNOWN_TAGS.has('content') && !KNOWN_TAGS.has('slate'));
-  check('[未知标签] 幂等：再剥一次不变', hideUnknownTags(hideUnknownTags('<content>文</content><br>'), new Set()) === hideUnknownTags('<content>文</content><br>', new Set()));
+  check('[未知标签] 幂等：再剥一次不变', hideUnknownTags('<content>文</content><br>') === hideUnknownTags('<content>文</content><br>'));
 }
 
 console.log(`\n${passed} 通过 / ${fail} 失败`);
