@@ -148,6 +148,11 @@ button:hover{background:transparent}.primary:hover{background:var(--ink);opacity
 
 /* 世界书多选：搜索框 + 可滚动列表 */
 .source-menu input[type=search]{width:100%;padding:7px 9px;font-size:13px;border:1px solid var(--line);border-radius:3px;background:var(--paper);color:inherit}
+/* 面板比内容矮时整块滚动，搜索框会被推走；把标题+搜索框吸在顶部，列表在下方自己滚 */
+.source-menu-top{position:sticky;top:-5px;z-index:2;background:var(--paper);margin:0 -5px;padding:0 5px}
+.source-menu-top .source-menu-heading{position:static}
+.source-menu-top input[type=search]{margin:4px 0 2px}
+.source-menu>input[type=search]{position:sticky;top:-5px;z-index:2}
 .source-list{max-height:220px;overflow:auto;overscroll-behavior:contain;margin-top:6px}
 .source-list-empty{margin-top:6px}
 @media(max-width:700px){.source-list{max-height:180px}}

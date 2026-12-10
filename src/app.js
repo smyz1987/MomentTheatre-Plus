@@ -242,14 +242,13 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       } });
       return choiceRow(input, option.label);
     });
-    // 长列表（模型、主题）给个搜索框，只按名称过滤，不改选中状态。
-    if (options.length > 8) {
-      const search = el('input', { type: 'search', placeholder: `搜索${title}`, 'aria-label': `搜索${title}`, onInput: e => {
-        const q = e.target.value.trim().toLowerCase();
-        rows.forEach((row, index) => { row.hidden = Boolean(q) && !String(options[index].label).toLowerCase().includes(q); });
-      } });
-      choice.panel.append(search, ...rows);
-    } else choice.panel.append(...rows);
+    // 长列表（模型、主题）给个搜索框，只按名称过滤，不改选中状态。条数少也留着：
+    // 手机端面板窄，靠翻找更费劲，常驻比按门槛隐藏更好用。
+    const search = el('input', { type: 'search', placeholder: `搜索${title}`, 'aria-label': `搜索${title}`, onInput: e => {
+      const q = e.target.value.trim().toLowerCase();
+      rows.forEach((row, index) => { row.hidden = Boolean(q) && !String(options[index].label).toLowerCase().includes(q); });
+    } });
+    choice.panel.append(search, ...rows);
     return choice.menu;
   }
   const dropdownField = (title, menu) => el('div', { class: 'field' }, el('span', { class: 'field-label' }, title), menu);
@@ -1676,7 +1675,11 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     menu.guardUnsaved = changed;
     const heading = el('div', { class: 'source-menu-heading' }, el('span', {}, '修改后请保存'),
       button('×', () => setDropdownOpen(menu, false), { class: 'icon-button', 'aria-label': '关闭' }));
-    panel.replaceChildren(heading, body);
+    // 面板自己滚动，搜索框一滚就没了：把标题行和搜索框并成一个吸顶区，列表在它们下面滚。
+    const top = el('div', { class: 'source-menu-top' }, heading);
+    const search = body.querySelector(':scope > input[type=search]');
+    if (search) top.append(search);
+    panel.replaceChildren(top, body);
     sourceSaveControls(heading, body, () => setDropdownOpen(menu, false), changed, patch, done);
   }
   function entryRows(entries, overrides) {
@@ -1803,12 +1806,12 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       });
       const regexList = el('div', { class: 'source-list' }, entries.map(item => item.row));
       const regexEmpty = el('p', { class: 'muted source-list-empty', hidden: true }, '没有匹配的正则。');
-      const regexSearch = entries.length > 8 ? el('input', { type: 'search', placeholder: '搜索正则', 'aria-label': `搜索${title}`, onInput: e => {
+      const regexSearch = el('input', { type: 'search', placeholder: '搜索正则', 'aria-label': `搜索${title}`, onInput: e => {
         const q = e.target.value.trim().toLowerCase();
         let shown = 0;
         for (const item of entries) { const hide = Boolean(q) && !item.label.toLowerCase().includes(q); item.row.hidden = hide; if (!hide) shown++; }
         regexEmpty.hidden = shown > 0;
-      } }) : null;
+      } });
       const body = el('div', {}, entries.length ? [regexSearch, regexList, regexEmpty].filter(Boolean) : el('p', {class:'muted'}, emptyText));
       sourceMenuControls(menu, panel, body, () => JSON.stringify(draft) !== original, () => patch(draft));
       menu.onSourceClose = () => paint(detail);
