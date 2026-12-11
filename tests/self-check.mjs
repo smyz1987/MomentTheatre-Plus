@@ -757,5 +757,14 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[未知标签] 幂等：再剥一次不变', hideUnknownTags('<content>文</content><br>') === hideUnknownTags('<content>文</content><br>'));
 }
 
+// ---------- Z. 资料哈希：sha256 改写后必须仍等于标准定值 ----------
+{
+  const { sha256 } = await import(src('sync-integrity.js'));
+  check('[哈希] 空串等于标准 SHA-256', sha256('') === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  check('[哈希] abc 等于标准 SHA-256', sha256('abc') === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  check('[哈希] 分块边界长度都出 64 位十六进制', [55, 56, 63, 64, 65, 119, 120, 131072].every(n => /^[a-f0-9]{64}$/.test(sha256('x'.repeat(n)))));
+  check('[哈希] 中文按 UTF-8 参与计算且互不相同', sha256('中文') !== sha256('中') && sha256('中文') !== sha256('文'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

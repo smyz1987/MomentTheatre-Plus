@@ -275,7 +275,7 @@ export class LibraryVersions {
     this.guard(options);const o=this.owner;
     const recovery=options.recoveryValue!==undefined?options.recoveryValue:options.recovery?this.current?.value.state||null:this.current?.value.recovery||null;
     const token=id(),input={state,syncMeta:options.syncMeta||null,recovery};
-    if(this.current&&this.legacyIndexKnown&&await o.compute.run('equal',{a:this.current.value,b:input})){
+    if(this.current&&this.legacyIndexKnown&&await o.compute.run('same',{a:this.current.value,b:input})){
       this.guard(options);
       try{await this.assertConfirmed();}catch(error){this.health('rollback',[{stage:error.storageStage||'read'}]);throw error;}
       this.guard(options);

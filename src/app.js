@@ -54,7 +54,10 @@ function el(tag, attrs = {}, ...children) {
   for (const child of children.flat(Infinity)) if (child != null && child !== false) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   return node;
 }
-const button = (label, action, attrs = {}) => el('button', { type: 'button', onClick: action, ...attrs }, label);
+// The button that started the current click is remembered so a slow action can
+// show progress on it; icon-only buttons are never rewritten.
+let clickTarget = null;
+const button = (label, action, attrs = {}) => el('button', { type: 'button', onClick: event => { clickTarget = event.currentTarget; try { action(event); } finally { clickTarget = null; } }, ...attrs }, label);
 const label = (title, control, hint) => {
   control.setAttribute('aria-label', title);
   return el('label', { class: 'field' }, el('span', { class: 'field-label' }, title), control, hint ? el('small', {}, hint) : null);
@@ -309,7 +312,15 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     try { await backgroundSave; } finally { backgroundSave = null; }
   }
   function setLauncherEnabled(value) { try { localStorage.setItem('shunxi-launcher-enabled', value === false ? '0' : '1'); } catch { } if (!ready) { launcher.hidden = value === false; nativePanel?.sync(!launcher.hidden, true); return; } state.settings.launcherEnabled = value; launcher.hidden = !value; nativePanel?.sync(value); scheduleSave(); }
-  async function action(fn) { if (busyAction||store?.health.writable===false) return; busyAction = true; try { await fn(); } catch (e) { report(e); } finally { busyAction = false; } }
+  async function action(fn) {
+    if (store?.health.writable === false) return;
+    if (busyAction) { notify('上一项还在处理…'); return; }
+    const target = clickTarget, original = target && !target.children.length ? target.textContent : null;
+    busyAction = true;
+    if (original !== null) target.textContent = '处理中…';
+    try { await fn(); } catch (e) { report(e); }
+    finally { busyAction = false; if (original !== null && target.isConnected) target.textContent = original; }
+  }
   // 美化页的两张预览 iframe 在面板关闭时卸掉内容，打开时按需重建（约 45ms 量级）。
   function parkPreviewFrames() {
     let parked = 0;

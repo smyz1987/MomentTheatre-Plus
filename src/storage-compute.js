@@ -4,6 +4,10 @@ import {encodeRecords,canonicalEqual,digest} from './storage-records.js';
 // Pure calculations only: workers never open the database or confirm a version.
 export function storageCalculation(kind,value){
   if(kind==='equal')return canonicalEqual(value.a,value.b);
+  // Skipping a commit is only safe when both sides would encode to the same
+  // records. JSON.stringify can never report "same" for values that canonical
+  // tells apart and that encode differently, so it may only cost an extra write.
+  if(kind==='same')return JSON.stringify(value.a)===JSON.stringify(value.b);
   if(kind==='digest')return digest(value);
   if(kind==='records'){
     const verified=[];
