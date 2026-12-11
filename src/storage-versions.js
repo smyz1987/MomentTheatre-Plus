@@ -47,14 +47,13 @@ export class LibraryVersions {
       this.archiveMode='isolated';
     }else this.archiveMode=found?'readable':'none';
   }
-  async version(token,recordKeys=null){
+  async version(token){
     const manifest=unseal(await readValue(this.db,'libraryVersions',[this.scope,token]));
     if(manifest.version!==1||manifest.token!==token||!Number.isSafeInteger(manifest.revision)||manifest.revision<1)throw Error('资料版本结构无效。');
-    // The candidate's expected keys are known. Read every actual row back in a
-    // new readonly transaction; never substitute prepared or cached node bytes.
-    const rows=recordKeys?await readValues(this.db,'libraryRecords',[...recordKeys].map(hash=>[hash,[this.scope,hash]])):null;
-    const verifiedRecords=rows?new Set(await this.owner.compute.run('records',rows)):null;
-    const decoded=await decodeRecords(manifest.root,hash=>rows?rows.get(hash):readValue(this.db,'libraryRecords',[this.scope,hash]),(node,hash)=>verifiedRecords?verifiedRecords.has(hash)?hash:'':this.recordDigest(node));
+    // Full sweep: every row is read back in a new transaction and re-hashed, and
+    // no prepared or cached bytes are substituted. This is what a library open
+    // does, and what a commit no longer repeats for already-confirmed rows.
+    const decoded=await decodeRecords(manifest.root,hash=>readValue(this.db,'libraryRecords',[this.scope,hash]),(node,hash)=>this.recordDigest(node));
     if(!decoded.value?.state)throw Error('资料主信息不可用。');
     const refs=avatarReferences(decoded.value),assets=new Map(),issues=[...decoded.issues];
     for(const hash of refs){
@@ -271,6 +270,26 @@ export class LibraryVersions {
     if(!locked.acquired)throw conflict();
     return locked.value;
   }
+  async verifyWritten(encoded, assets){
+    // Confirmed rows were verified in full when they landed and again on every
+    // library open, so a commit only re-reads the rows this transaction wrote.
+    const fresh=[...encoded.nodes.keys()].filter(hash=>!this.current?.nodes.has(hash));
+    if(fresh.length){
+      const rows=await readValues(this.db,'libraryRecords',fresh.map(hash=>[hash,[this.scope,hash]]));
+      if((await this.owner.compute.run('records',rows)).length!==fresh.length)throw Error('保存回读校验失败，原有效版本仍保留。');
+    }
+    const written=[...assets.keys()].filter(hash=>!this.current?.refs.has(hash)&&!this.legacyRefs.has(hash));
+    if(written.length){
+      const storedAssets=new Map();
+      for(const hash of written){
+        let stored=null;
+        try{stored=await readValue(this.db,'avatars',[this.scope,hash]);}catch{/* Missing rows fail the count check below. */}
+        storedAssets.set(hash,stored);
+      }
+      if((await this.owner.compute.run('assets',storedAssets)).length!==written.length)throw Error('保存资源回读校验失败，原有效版本仍保留。');
+    }
+    return {fresh,written};
+  }
   async commitLocked(state,options){
     this.guard(options);const o=this.owner;
     const recovery=options.recoveryValue!==undefined?options.recoveryValue:options.recovery?this.current?.value.state||null:this.current?.value.recovery||null;
@@ -291,8 +310,11 @@ export class LibraryVersions {
     let staged=false;
     try{
       await this.stage(manifest,encoded,assets,options);staged=true;
-      const candidate=await this.version(manifest.token,encoded.nodes.keys());
-      if(!candidate.complete||!await o.compute.run('equal',{a:candidate.value,b:input}))throw Error('保存回读校验失败，原有效版本仍保留。');
+      await this.verifyWritten(encoded,assets);
+      // The committed value is the payload this transaction wrote; confirmed
+      // history is re-verified in full by version() on every library open.
+      const candidate={token:manifest.token,manifest,value:input,nodes:new Set(encoded.nodes.keys()),
+        refs:new Set(assets.keys()),assets:new Map(assets),complete:true,issues:[]};
       await this.verifyRetained(candidate);
       await this.confirm(candidate,options);
       this.previous=this.current;this.current=candidate;o.revision=manifest.revision;o.syncMeta=options.syncMeta||null;o.persistedSequence=options.sequence;

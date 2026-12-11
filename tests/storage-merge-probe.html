@@ -1,7 +1,6 @@
-<!doctype html><meta charset="utf-8"><title>瞬息 · 保存合并验收</title>
-<!-- 浏览器里跑（需要真实 IndexedDB）：起个静态服务指向仓库根，然后打开本页看控制台。
-     node -e "..." 或任意静态服务器；期望控制台最后一行是 MERGE-DONE ALL-PASS。
-     覆盖 1.4.23 的「同拍普通保存只提交一次」，以及同步/等锁保存不被合并、已开跑的保存不被顶掉。 -->
+<!doctype html><meta charset="utf-8"><title>瞬息 · 保存/校验验收</title>
+<!-- 浏览器里跑（需要真实 IndexedDB）：静态服务指向仓库根，打开本页看控制台。
+     最后一行期望 MERGE-DONE ALL-PASS。覆盖 1.4.23 的保存合并与增量回读校验。 -->
 <script type="module">
 import { LibraryStore } from '../src/storage.js';
 import { emptyState, newStory, appendChapter } from '../src/model.js';
@@ -9,14 +8,17 @@ const log = (...a) => console.log(a.join(' '));
 window.addEventListener('error', e => log('! 页面错误 ' + e.message));
 window.addEventListener('unhandledrejection', e => log('! 未处理拒绝 ' + (e.reason && e.reason.message || e.reason)));
 const mk = () => { const s = emptyState(); const st = newStory({ title: 'A', prompt: 'p', mode: 'prose', themeId: 'prose-stamp', snapshot: {} }); appendChapter(st, { content: '正文一。', mode: 'prose', themeId: 'prose-stamp' }); s.stories.push(st); s.categories.push({ id: 'c1', name: '分类一' }); return s; };
-const reopen = async db => { const s = new LibraryStore('probe', undefined, null, { databaseName: db }); const st = await s.open(); return [s, st]; };
+const open = async db => { const s = new LibraryStore('probe', undefined, null, { databaseName: db }); const st = await s.open(); return [s, st]; };
 const results = [];
 const ok = (name, cond, extra = '') => { results.push((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' · ' + extra : '')); };
 const db = 'merge-probe-' + Date.now();
+const db2 = 'merge-probe2-' + Date.now();
+const db3 = 'merge-probe3-' + Date.now();
+const big = chapterText => '他低头看着手里的信纸。'.repeat(chapterText);
 
-// 1. 同一拍里连着两次普通保存 → 只算一次提交，且两次的改动都在
+// 1. 同拍两次普通保存 → 一次提交，两次的改动都在
 {
-  const [store, loaded] = await reopen(db);
+  const [store, loaded] = await open(db);
   const state = mk(); state.schemaVersion = loaded.schemaVersion;
   await store.save(state, { waitForLock: true });
   const rev0 = store.revision;
@@ -26,13 +28,13 @@ const db = 'merge-probe-' + Date.now();
   const p3 = store.save(state);
   await Promise.all([p2, p3]);
   ok('同拍两次普通保存只推进一个版本', store.revision - rev0 === 1, `+${store.revision - rev0}`);
-  const [, reloaded] = await reopen(db);
+  const [, reloaded] = await open(db);
   ok('合并后两次的改动都在库里', reloaded.stories[0].title === '第二次的标题' && reloaded.categories.length === 2, reloaded.categories.length + ' 分类');
   await store.close();
 }
 // 2. 带 syncMeta / waitForLock 的保存不被合并
 {
-  const [store, state] = await reopen(db);
+  const [store, state] = await open(db);
   const rev0 = store.revision;
   state.settings.words = 7777;
   const a = store.save(state, { syncMeta: { base: null } });
@@ -40,13 +42,13 @@ const db = 'merge-probe-' + Date.now();
   const b = store.save(state, { waitForLock: true });
   await Promise.all([a, b]);
   ok('同步/等锁保存各算一次提交', store.revision - rev0 === 2, `+${store.revision - rev0}`);
-  const [, reloaded] = await reopen(db);
+  const [, reloaded] = await open(db);
   ok('后一次的设置值落地', reloaded.settings.words === 8888);
   await store.close();
 }
-// 3. 已经开跑的排队项不会被后来的顶掉
+// 3. 已经开跑的那笔不被顶掉
 {
-  const [store, state] = await reopen(db);
+  const [store, state] = await open(db);
   const rev0 = store.revision;
   state.draft.prompt = '第一趟';
   const a = store.save(state);
@@ -55,36 +57,106 @@ const db = 'merge-probe-' + Date.now();
   const b = store.save(state);
   await Promise.all([a, b]);
   ok('已开跑的保存仍各自提交', store.revision - rev0 === 2, `+${store.revision - rev0}`);
-  const [, reloaded] = await reopen(db);
+  const [, reloaded] = await open(db);
   ok('两趟都落地且后者为准', reloaded.draft.prompt === '第二趟');
   await store.close();
 }
-// 4. 失败不会把队列卡死
+// 4. 只读期报错后队列不卡死
 {
-  const [store, state] = await reopen(db);
+  const [store, state] = await open(db);
   store.health = { kind: 'locked', writable: false, issues: [] };
   let rejected = false;
   await store.save(state).catch(() => { rejected = true; });
   store.health = { kind: 'healthy', writable: true, issues: [] };
   state.settings.words = 4242;
   await store.save(state);
-  const [, reloaded] = await reopen(db);
+  const [, reloaded] = await open(db);
   ok('只读期报错后队列仍可用', rejected && reloaded.settings.words === 4242);
   await store.close();
 }
-// 5. 没改动的保存早退（不重编码整库）
+// 5. 未变保存早退 + 连续增量保存不逐次变慢
 {
-  const [store, state] = await reopen(db);
-  await store.save(state, { waitForLock: true });
-  const big = newStory({ title: '大篇', prompt: 'x', mode: 'prose', themeId: 'prose-stamp', snapshot: {} });
-  appendChapter(big, { content: '他低头看着手里的信纸。'.repeat(4000), mode: 'prose', themeId: 'prose-stamp' });
-  state.stories.push(big);
-  let t = performance.now(); await store.save(state); const first = Math.round(performance.now() - t);
-  t = performance.now(); await store.save(state); const same = Math.round(performance.now() - t);
-  t = performance.now(); state.settings.words = 9999; await store.save(state); const changed = Math.round(performance.now() - t);
-  ok('未变保存明显快于真改保存', same < first, `真改 ${first}ms · 未变 ${same}ms · 小改 ${changed}ms`);
+  const [store, loaded] = await open(db);
+  const state = loaded;
+  const times = [];
+  for (let i = 0; i < 6; i++) {
+    appendChapter(state.stories[0], { content: big(1200 + i * 200), mode: 'prose', themeId: 'prose-stamp' });
+    const t = performance.now(); await store.save(state); times.push(Math.round(performance.now() - t));
+  }
+  let t = performance.now(); await store.save(state); const same = Math.round(performance.now() - t);
+  const grow = times[5] - times[0];
+  ok('未变保存明显快于真改保存', same < times[0], `真改 ${times.join('/')}ms · 未变 ${same}ms`);
+  ok('库在变大但单次保存没跟着线性变慢', grow < Math.max(120, times[0]), `首趟 ${times[0]}ms → 末趟 ${times[5]}ms（差 ${grow}ms）`);
   await store.close();
-  indexedDB.deleteDatabase(db);
+}
+// 6. 头像（data URL）跨多次保存仍然可用，且回读整库时判定健康
+{
+  const [store, loaded] = await open(db);
+  const state = loaded;
+  const url = 'data:image/png;base64,' + 'B'.repeat(40000);
+  const st = newStory({ title: '手机篇', prompt: 'p', mode: 'phone', themeId: 'phone-light', snapshot: {} });
+  appendChapter(st, { content: '[私聊]\n[char|23:48|你好]', mode: 'phone', themeId: 'phone-light', phoneAppearance: { layout: 'qq', userAvatar: url, charAvatar: url } });
+  state.stories.push(st);
+  await store.save(state);
+  state.settings.words = 3131;                     // 再保存一次：头像已确认，不再重读
+  await store.save(state);
+  const [store2, reloaded] = await open(db);        // 开库整库校验
+  ok('开库整库扫描判定资料健康', store2.health.kind === 'healthy', store2.health.kind);
+  const back = reloaded.stories.find(s => s.id === st.id)?.chapters[0]?.phoneAppearance?.userAvatar;
+  ok('头像在多次保存后仍完整落地', typeof back === 'string' && back === url, typeof back === 'string' ? back.length + ' 字符' : String(back));
+  await store2.close(); await store.close();
+}
+// 7. 新写入的记录没落盘时，本次提交必须被拒
+{
+  const [store, loaded] = await open(db);
+  const state = loaded;
+  appendChapter(state.stories[0], { content: big(1500), mode: 'prose', themeId: 'prose-stamp' });
+  const spy = store.versions;
+  const origin = spy.verifyWritten.bind(spy);
+  const before = store.revision;
+  let failed = false, message = '';
+  spy.verifyWritten = (encoded, assets) => {
+    const fresh = [...encoded.nodes.keys()].filter(h => !store.versions.current.nodes.has(h));
+    return new Promise(res => { const tx = store.db.transaction('libraryRecords', 'readwrite'); tx.objectStore('libraryRecords').delete([store.scope, fresh[0]]); tx.oncomplete = () => res(true); }).then(() => origin(encoded, assets));
+  };
+  await store.save(state).catch(e => { failed = true; message = e.message; });
+  spy.verifyWritten = origin;
+  ok('刚写入的记录缺盘时提交被拒', failed && store.revision === before, message.slice(0, 24) + ` · rev +${store.revision - before}`);
+  const [, after] = await open(db);
+  ok('被拒的提交没污染已确认资料', after.stories.length === state.stories.length && after.settings.words === state.settings.words);
+  await store.close();
+}
+// 8. 已确认的老记录被外部破坏：本次保存不再逐条重验（1.4.23 换来的速度），但下次开库整扫会发现
+{
+  const [store, loaded] = await open(db3);
+  const state = mk(); state.schemaVersion = loaded.schemaVersion;
+  await store.save(state, { waitForLock: true });
+  state.settings.words = 61616;
+  await store.save(state);
+  const victim = [...store.versions.current.nodes][Math.floor(store.versions.current.nodes.size / 2)];
+  await new Promise(res => { const tx = store.db.transaction('libraryRecords', 'readwrite'); tx.objectStore('libraryRecords').delete([store.scope, victim]); tx.oncomplete = res; });
+  state.settings.words = 61617;
+  let survived = true;
+  await store.save(state).catch(() => { survived = false; });
+  await store.close();
+  const [store2] = await open(db3);
+  ok('历史记录被破坏在下次开库被发现', store2.health.writable === false || store2.health.kind !== 'healthy', `保存当场${survived ? '没报' : '报错'} · 开库 ${store2.health.kind}`);
+  await store2.close();
+  indexedDB.deleteDatabase(db3);
+}
+// 9. 大库：连续小改动的单次保存耗时不再随库大小线性上涨
+{
+  const [store, loaded] = await open(db2);
+  const state = mk(); state.schemaVersion = loaded.schemaVersion;
+  for (let i = 0; i < 24; i++) appendChapter(state.stories[0], { content: big(3000), mode: 'prose', themeId: 'prose-stamp' });
+  await store.save(state, { waitForLock: true });
+  const size = JSON.stringify(state).length;
+  const times = [];
+  for (let i = 0; i < 5; i++) { state.stories[0].title = '标题' + i; const t = performance.now(); await store.save(state); times.push(Math.round(performance.now() - t)); }
+  const t = performance.now(); await store.load(); const fullSweep = Math.round(performance.now() - t);
+  ok('大库小改动仍在百毫秒级', Math.max(...times) < 400, `${(size / 1048576).toFixed(1)}MB · 小改 ${times.join('/')}ms · 整库重扫 ${fullSweep}ms`);
+  await store.close();
+  indexedDB.deleteDatabase(db2);
 }
 log(results.join('\n'));
 log('MERGE-DONE ' + (results.some(r => r.startsWith('FAIL')) ? 'HAS-FAIL' : 'ALL-PASS'));
