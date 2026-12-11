@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8"><title>瞬息 · 保存合并验收</title>
+<!-- 浏览器里跑（需要真实 IndexedDB）：起个静态服务指向仓库根，然后打开本页看控制台。
+     node -e "..." 或任意静态服务器；期望控制台最后一行是 MERGE-DONE ALL-PASS。
+     覆盖 1.4.23 的「同拍普通保存只提交一次」，以及同步/等锁保存不被合并、已开跑的保存不被顶掉。 -->
+<script type="module">
+import { LibraryStore } from '../src/storage.js';
+import { emptyState, newStory, appendChapter } from '../src/model.js';
+const log = (...a) => console.log(a.join(' '));
+window.addEventListener('error', e => log('! 页面错误 ' + e.message));
+window.addEventListener('unhandledrejection', e => log('! 未处理拒绝 ' + (e.reason && e.reason.message || e.reason)));
+const mk = () => { const s = emptyState(); const st = newStory({ title: 'A', prompt: 'p', mode: 'prose', themeId: 'prose-stamp', snapshot: {} }); appendChapter(st, { content: '正文一。', mode: 'prose', themeId: 'prose-stamp' }); s.stories.push(st); s.categories.push({ id: 'c1', name: '分类一' }); return s; };
+const reopen = async db => { const s = new LibraryStore('probe', undefined, null, { databaseName: db }); const st = await s.open(); return [s, st]; };
+const results = [];
+const ok = (name, cond, extra = '') => { results.push((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' · ' + extra : '')); };
+const db = 'merge-probe-' + Date.now();
+
+// 1. 同一拍里连着两次普通保存 → 只算一次提交，且两次的改动都在
+{
+  const [store, loaded] = await reopen(db);
+  const state = mk(); state.schemaVersion = loaded.schemaVersion;
+  await store.save(state, { waitForLock: true });
+  const rev0 = store.revision;
+  state.stories[0].title = '第二次的标题';
+  const p2 = store.save(state);
+  state.categories.push({ id: 'c2', name: '第二次加的分类' });
+  const p3 = store.save(state);
+  await Promise.all([p2, p3]);
+  ok('同拍两次普通保存只推进一个版本', store.revision - rev0 === 1, `+${store.revision - rev0}`);
+  const [, reloaded] = await reopen(db);
+  ok('合并后两次的改动都在库里', reloaded.stories[0].title === '第二次的标题' && reloaded.categories.length === 2, reloaded.categories.length + ' 分类');
+  await store.close();
+}
+// 2. 带 syncMeta / waitForLock 的保存不被合并
+{
+  const [store, state] = await reopen(db);
+  const rev0 = store.revision;
+  state.settings.words = 7777;
+  const a = store.save(state, { syncMeta: { base: null } });
+  state.settings.words = 8888;
+  const b = store.save(state, { waitForLock: true });
+  await Promise.all([a, b]);
+  ok('同步/等锁保存各算一次提交', store.revision - rev0 === 2, `+${store.revision - rev0}`);
+  const [, reloaded] = await reopen(db);
+  ok('后一次的设置值落地', reloaded.settings.words === 8888);
+  await store.close();
+}
+// 3. 已经开跑的排队项不会被后来的顶掉
+{
+  const [store, state] = await reopen(db);
+  const rev0 = store.revision;
+  state.draft.prompt = '第一趟';
+  const a = store.save(state);
+  await new Promise(r => setTimeout(r, 60));
+  state.draft.prompt = '第二趟';
+  const b = store.save(state);
+  await Promise.all([a, b]);
+  ok('已开跑的保存仍各自提交', store.revision - rev0 === 2, `+${store.revision - rev0}`);
+  const [, reloaded] = await reopen(db);
+  ok('两趟都落地且后者为准', reloaded.draft.prompt === '第二趟');
+  await store.close();
+}
+// 4. 失败不会把队列卡死
+{
+  const [store, state] = await reopen(db);
+  store.health = { kind: 'locked', writable: false, issues: [] };
+  let rejected = false;
+  await store.save(state).catch(() => { rejected = true; });
+  store.health = { kind: 'healthy', writable: true, issues: [] };
+  state.settings.words = 4242;
+  await store.save(state);
+  const [, reloaded] = await reopen(db);
+  ok('只读期报错后队列仍可用', rejected && reloaded.settings.words === 4242);
+  await store.close();
+}
+// 5. 没改动的保存早退（不重编码整库）
+{
+  const [store, state] = await reopen(db);
+  await store.save(state, { waitForLock: true });
+  const big = newStory({ title: '大篇', prompt: 'x', mode: 'prose', themeId: 'prose-stamp', snapshot: {} });
+  appendChapter(big, { content: '他低头看着手里的信纸。'.repeat(4000), mode: 'prose', themeId: 'prose-stamp' });
+  state.stories.push(big);
+  let t = performance.now(); await store.save(state); const first = Math.round(performance.now() - t);
+  t = performance.now(); await store.save(state); const same = Math.round(performance.now() - t);
+  t = performance.now(); state.settings.words = 9999; await store.save(state); const changed = Math.round(performance.now() - t);
+  ok('未变保存明显快于真改保存', same < first, `真改 ${first}ms · 未变 ${same}ms · 小改 ${changed}ms`);
+  await store.close();
+  indexedDB.deleteDatabase(db);
+}
+log(results.join('\n'));
+log('MERGE-DONE ' + (results.some(r => r.startsWith('FAIL')) ? 'HAS-FAIL' : 'ALL-PASS'));
+</script>

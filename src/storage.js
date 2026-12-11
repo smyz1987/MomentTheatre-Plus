@@ -11,7 +11,7 @@ const estimatedBytes = text => text.length * 2;
 export class LibraryStore {
   constructor(scope, indexedDBFactory = globalThis.indexedDB, journalStorage = null, { databaseName = 'shunxi-plus-library', locks = globalThis.navigator?.locks } = {}) {
     this.databaseName = databaseName;
-    this.locks=locks;this.notices=new Set();
+    this.locks=locks;this.notices=new Set();this.pendingLocal=null;
     this.knownAssets = new Set(); this.knownImages = new Map(); this.scope = scope; this.factory = indexedDBFactory; this.revision = 0; this.queue = Promise.resolve();
     this.writer = id(); this.sequence = 0; this.persistedSequence = 0; this.syncEpoch = 0; this.activeSync = null; this.journalKey = `shunxi-plus:${scope}:pending-input`;
     this.health={kind:'loading',writable:false,issues:[]};
@@ -129,12 +129,24 @@ export class LibraryStore {
     for (const hash of refs) { this.knownAssets.add(hash); this.knownImages.set(assets.get(hash), hash); }
     return decoded;
   }
-  save(state, { syncMeta = this.syncMeta, recovery = false, expectedRevision = null, expectedSequence = null, waitForLock = false } = {}) {
+  save(state, { syncMeta = this.syncMeta, recovery = false, expectedRevision = null, expectedSequence = null, waitForLock = false, ...rest } = {}) {
     if(!this.health.writable)return Promise.reject(new Error('资料正在保护性只读，不能保存或同步。'));
     const snapshot=clone(state),metadata=clone(syncMeta||null),sequence=this.sequence,epoch=this.syncEpoch;
     const recovered=this.recoveredCheckpoint;
-    const work=async()=>{await this.versions.commit(snapshot,{syncMeta:metadata,recovery,expectedRevision,expectedSequence,sequence,epoch,waitForLock});this.clearRecoveredCheckpoint(recovered);};
-    const result=this.queue.then(work);this.queue=result.catch(()=>{});return result;
+    const entry={snapshot,metadata,sequence,epoch,recovered,options:{recovery,expectedRevision,expectedSequence,waitForLock,...rest},started:false,chain:null};
+    // Local commits are cumulative: a snapshot taken later already contains what
+    // an earlier queued one would have written. Only plain local saves qualify,
+    // and only while the queued commit has not started yet.
+    const mergeable = expectedRevision === null && expectedSequence === null && rest.recoveryValue === undefined &&
+      recovery !== true && !waitForLock && arguments[1]?.syncMeta === undefined;
+    if (mergeable && this.pendingLocal && !this.pendingLocal.started) {
+      Object.assign(this.pendingLocal, { snapshot, metadata, sequence, epoch, recovered });
+      return this.pendingLocal.chain;
+    }
+    const work=async()=>{entry.started=true;if(this.pendingLocal===entry)this.pendingLocal=null;await this.versions.commit(entry.snapshot,{syncMeta:entry.metadata,sequence:entry.sequence,epoch:entry.epoch,...entry.options});this.clearRecoveredCheckpoint(entry.recovered);};
+    entry.chain=this.queue.then(work);this.queue=entry.chain.catch(()=>{});
+    if(mergeable)this.pendingLocal=entry;
+    return entry.chain;
   }
   clearRecoveredCheckpoint(pending){
     if(!pending)return;
