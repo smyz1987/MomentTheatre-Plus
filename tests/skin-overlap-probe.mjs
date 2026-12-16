@@ -31,25 +31,34 @@ const PROBE = `(() => {
     const l = s.left === 'auto' ? host.left : host.left + parseFloat(s.left);
     const t = s.top === 'auto' ? (s.bottom !== 'auto' ? host.bottom - (parseFloat(s.bottom) || 0) - h : host.top) : host.top + parseFloat(s.top);
     return { l: Math.round(l), t: Math.round(t), w: Math.round(w), h: Math.round(h), img: (s.backgroundImage.match(/ml_df_\\d/) || [])[0] || s.content.slice(0, 18) }; };
-  const grab = (sel, label) => { const el = document.querySelector(sel); if (!el) return { sel, missing: true };
-    const s = getComputedStyle(el);
-    return { label, sel, rect: box(el), mt: s.marginTop, pt: s.paddingTop, ct: s.containerType, before: pseudo(el, '::before'), after: pseudo(el, '::after') }; };
-  const targets = [['.chapter', '章节'], ['.paper', '纸卡'], ['.tavern-chat', '聊天壳'], ['.mes', '楼层'], ['.mes_block', '消息块'], ['.mes_text', '正文容器'], ['.prose-title', '标题'], ['.paragraph', '第一段']];
-  const out = { vw: innerWidth, items: targets.map(t => grab(t[0], t[1])), overflowX: document.scrollingElement.scrollWidth - document.documentElement.clientWidth };
+  const out = { vw: innerWidth, overflowX: document.scrollingElement.scrollWidth - document.documentElement.clientWidth, chapters: [] };
+  const sections = Array.from(document.querySelectorAll('.chapter'));
+  const list = sections.length ? sections : [null];
+  for (const [index, section] of list.entries()) {
+    const scope = sel => (section ? section.querySelector(sel) : document.querySelector(sel));
+    const grab = (sel, label) => { const el = scope(sel); if (!el) return null;
+      const s = getComputedStyle(el);
+      return { label, rect: box(el), mt: s.marginTop, pt: s.paddingTop, before: pseudo(el, '::before'), after: pseudo(el, '::after') }; };
+    const items = [['.paper', '纸卡'], ['.tavern-chat', '聊天壳'], ['.mes', '楼层'], ['.mes_block', '消息块'], ['.mes_text', '正文容器'], ['.prose-title', '标题'], ['.paragraph', '第一段']].map(t => grab(t[0], t[1])).filter(Boolean);
+    const title = items.find(i => i.label === '标题'), first = items.find(i => i.label === '第一段');
+    const banners = items.flatMap(i => [i.before && { owner: i.label + '::before', ...i.before }, i.after && { owner: i.label + '::after', ...i.after }]).filter(Boolean);
+    const inter = (a, b) => a && b && a.l < b.l + b.w && b.l < a.l + a.w && a.t < b.t + b.h && b.t < a.t + a.h;
+    out.chapters.push({
+      节: index + 1,
+      标题顶: title?.rect?.t ?? null,
+      第一段顶: first?.rect?.t ?? null,
+      卡片顶: items.find(i => i.label === '消息块')?.rect?.t ?? null,
+      出屏: title ? title.rect.t < 0 : null,
+      压标题: banners.filter(b => title && inter(b, title.rect)).map(b => b.owner + ' ' + b.img),
+      压正文: banners.filter(b => first && inter(b, first.rect)).map(b => b.owner + ' ' + b.img),
+    });
+  }
   const titleEl = document.querySelector('.prose-title');
-  if (titleEl) { const s = getComputedStyle(titleEl); out.title = { ti: s.textIndent, ls: s.letterSpacing, tf: s.transform, ws: s.whiteSpace, w: s.width, ml: s.marginLeft, pl: s.paddingLeft, ov: s.overflow, clip: s.clipPath, of: s.textOverflow }; }
+  if (titleEl) { const s = getComputedStyle(titleEl); out.title = { ti: s.textIndent, ls: s.letterSpacing, tf: s.transform, ws: s.whiteSpace, w: s.width }; }
+  const hit = out.chapters.find(c => c.出屏 || c.压标题.length || c.压正文.length);
+  out.bad = hit ? '第' + hit.节 + '节：' + JSON.stringify(hit) : '无';
   const body = document.querySelector('.mes_text');
-  if (body) out.tavernItems = [['#chat', '聊天'], ['.mes', '楼层'], ['.mes_block', '消息块'], ['.mes_text', '正文容器'], ['p', '第一段']].map(t => grab(t[0], t[1]));
-  const inter = (a, b) => a && b && a.l < b.l + b.w && b.l < a.l + a.w && a.t < b.t + b.h && b.t < a.t + a.h;
-  const title = out.items.find(i => i.label === '标题'), first = out.items.find(i => i.label === '第一段');
-  const banners = out.items.flatMap(i => [i.before && { owner: i.label + '::before', ...i.before }, i.after && { owner: i.label + '::after', ...i.after }]).filter(Boolean);
-  out.hit = {
-    视口: out.vw,
-    标题左: title?.rect?.l ?? null, 第一段左: first?.rect?.l ?? null,
-    标题被切出屏: title?.rect ? title.rect.l < 0 : null,
-    压住正文的装饰: banners.filter(b => first && inter(b, first.rect)).map(b => b.owner + ' ' + b.img + ' @' + b.t + 'x' + b.h),
-    压住标题的装饰: banners.filter(b => title && inter(b, title.rect)).map(b => b.owner + ' ' + b.img + ' @' + b.t + 'x' + b.h),
-  };
+  if (body && !sections.length) out.tavernItems = out.chapters;
   return JSON.stringify(out);
 })()`;
 
@@ -80,12 +89,10 @@ try {
         const { writeFileSync } = await import('node:fs');
         writeFileSync(process.env.SKIN_SHOT + '-' + name + '-' + width + '.png', Buffer.from(shot.data, 'base64'));
       }
-      const items = (name === '真酒馆' ? data.tavernItems : data.items) || [];
       console.log('\n### ' + name + ' @' + width + 'px' + ' 横向溢出=' + data.overflowX + 'px' + (data.title ? ' 标题样式=' + JSON.stringify(data.title) : ''));
-      for (const it of items) console.log('  ' + (it.label || it.sel) + ' 盒=' + JSON.stringify(it.rect) + ' margin-top=' + it.mt + ' padding-top=' + it.pt + ' container=' + it.ct +
-        (it.before ? '\n     ::before ' + it.before.img + ' ' + JSON.stringify([it.before.l, it.before.t, it.before.w, it.before.h]) : '') +
-        (it.after ? '\n     ::after ' + it.after.img + ' ' + JSON.stringify([it.after.l, it.after.t, it.after.w, it.after.h]) : '') + (it.missing ? ' 缺失' : ''));
-      if (name === '阅读区') console.log('  判定 ' + JSON.stringify(data.hit, null, 0));
+      for (const c of data.chapters || []) console.log('  第' + c.节 + '节 卡片顶=' + c.卡片顶 + ' 标题顶=' + c.标题顶 + ' 第一段顶=' + c.第一段顶 +
+        (c.出屏 ? ' [标题出屏]' : '') + (c.压标题.length ? ' 压标题:' + c.压标题.join(',') : '') + (c.压正文.length ? ' 压正文:' + c.压正文.join(',') : ''));
+      if (name === '阅读区') console.log('  判定 异常节=' + data.bad);
     }
   }
 } finally {
