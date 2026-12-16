@@ -600,7 +600,81 @@ export function scopeTavernCss(css, limit = 26000) {
   return out;
 }
 
+// 结构级主题把消息卡用负 margin 往上提，去压酒馆头像区那条横幅（晨计提 107px，容器越宽提得越多，
+// 全屏 156px）。阅读区没有头像区，一提就把标题顶出可视区、把头图压在正文上。这里量出挂在 .mes
+// 上的绝对定位装饰下边缘，交给阅读区改成在卡片顶部留一条等高的带子：装饰留在带里，正文照常从卡片顶开始。
+export function cardArtBand(css) {
+  const empty = { band: '', pulled: false };
+  const source = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  if (!source.trim()) return empty;
+  // `:is(a, b)` 里的逗号不是选择器分隔符，交给同文件在用的拆分器；取末段时也要跳过括号内的空格，
+  // 否则 `.mes:is(x, .mes_text)` 会被读成挂在 `.mes_text` 上，卡片装饰就漏了。
+  const lastTokens = selector => splitSelectorList(selector).map(part => {
+    let depth = 0, cut = 0;
+    for (let index = 0; index < part.length; index++) {
+      const ch = part[index];
+      if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+      else if (!depth && /\s/.test(ch)) cut = index + 1;
+    }
+    return part.slice(cut).trim();
+  });
+  const bottoms = [];
+  let pulled = false;
+  const analyze = (full, body) => {
+    const stop = body.search(/[{}]/);
+    const decls = new Map();
+    for (const part of body.slice(0, stop < 0 ? body.length : stop).split(';')) {
+      const colon = part.indexOf(':');
+      if (colon > 0) decls.set(part.slice(0, colon).trim().toLowerCase(), part.slice(colon + 1).trim());
+    }
+    const value = (...names) => {
+      for (const name of names) {
+        const hit = decls.get(name);
+        if (hit && hit !== 'auto') return hit;
+      }
+      return '';
+    };
+    const tokens = lastTokens(full);
+    if (tokens.some(token => /\.mes_block(?![\w-])/.test(token))) {
+      if (/(^|[\s,(])-\s*[\d.]/.test(value('margin-top', 'margin'))) pulled = true;
+      return;
+    }
+    if (!/::(?:before|after)\s*$/.test(full)) return;
+    const hosts = lastTokens(full.replace(/::(?:before|after)\s*$/g, ''));
+    if (!hosts.some(host => /\.mes(?![\w-])/.test(host))) return;
+    if (value('position') !== 'absolute') return;
+    const top = value('top', 'inset-block-start');
+    const height = value('height');
+    if (top && height) bottoms.push(`calc(${top} + ${height})`);
+  };
+  const scan = (text, parent) => {
+    let i = 0;
+    while (i < text.length) {
+      const open = text.indexOf('{', i);
+      if (open < 0) break;
+      const raw = text.slice(i, open).trim();
+      let end = open, depth = 0;
+      for (; end < text.length; end++) {
+        if (text[end] === '{') depth++;
+        else if (text[end] === '}') { depth--; if (!depth) break; }
+      }
+      const body = text.slice(open + 1, end);
+      if (/^@/.test(raw)) scan(body, parent);
+      else if (raw) {
+        const full = raw.includes('&') ? raw.replace(/&/g, parent) : (parent ? parent + ' ' + raw : raw);
+        analyze(full, body);
+        scan(body, full);
+      }
+      i = end + 1;
+    }
+  };
+  scan(source, '');
+  return { band: bottoms.length ? `max(${bottoms.join(', ')})` : '', pulled };
+}
+
 const CHROME_SELECTOR = /\.avatar|\bavatar\b|swipe_|textarea|\bbutton\b|mes_edit|extraMesButtonsHint|mesIDDisplay|tokenCounter|mes_timer|\.name_text/i;
+
 
 // 酒馆聊天区的按钮、头像、编辑框、楼层号在阅读区本来就不存在，留着只会把 CSS 撑爆、
 // 触发长度截断把真正的正文装饰挤掉。这里只摘掉界面部件那几条选择器：

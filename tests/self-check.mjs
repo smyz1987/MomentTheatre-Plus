@@ -766,5 +766,31 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[哈希] 中文按 UTF-8 参与计算且互不相同', sha256('中文') !== sha256('中') && sha256('中文') !== sha256('文'));
 }
 
+// ---------- AA. 结构皮肤头图带：提卡的主题才补带，别把标题顶出画面 ----------
+{
+  const { cardArtBand } = await import(src('tavern-look.js'));
+  const story = { title: '复殉职这件事', mode: 'prose', snapshot: {}, chapters: [{ mode: 'prose', content: '正文。\n\n> 引用。', complete: true }] };
+  const render = css => renderReader(story, { id: 'x', css: '', native: css, tokens: {}, layout: 'guardian' }, 0, null, null, { bookCap: false });
+  const nested = '#chat{.mes:not(.smallSysMes){&::before{position:absolute;top:3.2cqi;height:19cqi}.mes_block{margin:calc(-1 * clamp(23cqi, 100px + 9cqi, 25.5vw)) auto 0}}}';
+  const hit = cardArtBand(nested);
+  check('[头图带] 嵌套写法量出装饰下边缘', hit.pulled && hit.band.includes('calc(3.2cqi + 19cqi)'));
+  const page = render(nested);
+  check('[头图带] 提卡主题阅读区取消负 margin 并留出装饰带', page.includes('.mes_block{margin-top:0!important}') && page.includes('.mes{padding-top:min(max(calc(3.2cqi + 19cqi)), 40cqi)!important}'));
+  check('[头图带] 不提卡的主题一条规则都不加', !cardArtBand('.mes::before{position:absolute;top:0;height:120px}').pulled
+    && !render('.mes::before{position:absolute;top:0;height:120px}').includes('.mes_block{margin-top:0!important}'));
+  check('[头图带] 头像区装饰不算卡片装饰', cardArtBand('.mesAvatarWrapper{&::before{position:absolute;top:0;height:300px}.mes_block{margin:-40px auto 0}}').band === '');
+  check('[头图带] 贴底的装饰不需要留带', cardArtBand('.mes_block{margin:-40px auto 0}.mes::after{position:absolute;bottom:2.6cqi;height:4px}').band === '');
+  check('[头图带] :is() 里的逗号不当选择器分隔', cardArtBand('.mes:is([is_user="true"], [is_user="false"] .mes_text)::before{position:absolute;top:0;height:50px}.mes_block{margin-top:-30px}').band === 'max(calc(0 + 50px))');
+  const chenji = resolve(import.meta.dirname, '../../晨计(1).json');
+  if (!existsSync(chenji)) console.log('SKIP [头图带] 未找到验收用主题文件');
+  else {
+    const { scopeTavernCss } = await import(src('tavern-look.js'));
+    const native = scopeTavernCss(JSON.parse(readFileSync(chenji, 'utf8')).custom_css);
+    const real = cardArtBand(native);
+    check('[头图带] 晨计确实被判定为提卡 + 头图', real.pulled && real.band.includes('calc(3.2cqi + 19cqi)'));
+    check('[头图带] 晨计阅读页留出与头图等高的带子', render(native).includes('.mes{padding-top:min(max(calc(3.2cqi + 19cqi)), 40cqi)!important}'));
+  }
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
