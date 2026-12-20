@@ -56,6 +56,22 @@ const SHORT = [
 ].join('\n');
 const SYS_TINY = 'You are a precise assistant.';
 
+// 第二轮换一套题：同一个模型族若两轮都逐字雷同，才不是温度 0 的巧合。
+const USER2 = [
+  '请一次性完成下面三组任务，按小节标题输出，不要开场白、不要总结、不要用代码块包裹整份答案。',
+  '',
+  '【D】三行，格式「D1=...」：',
+  'D1=一句不超过 15 字的中文，里面必须出现「电梯」和「雨」',
+  'D2=用英文写一句主动语态、主语是「合同」的句子（不超过 12 词）',
+  'D3=把「2026年3月14日星期六」改成中文小写数字（例：二〇二六年三月十四日）',
+  '',
+  '【E】两行，格式「E1=...」：',
+  'E1=一个房间里有 3 只猫，每只猫面前有 2 只猫，房间里至少有几只猫？只写数字并给不超过 15 字的理由',
+  'E2=「所有艺术家都是做梦的人，有些做梦的人是骗子，所以有些艺术家是骗子」——这个推理成立吗？只答「成立」或「不成立」加一句理由',
+  '',
+  '【F】写一段 200±40 字的第一人称独白：一个刚被解雇的灯塔守灯人，在末班渡轮上。不许出现「海」「灯」「孤独」三个词，结尾必须是一个问句。',
+].join('\n');
+
 const body = (name, think) => argv.tiny ? {
   chat_completion_source: 'custom', custom_url: apiRoot, reverse_proxy: '', custom_include_headers: '',
   stream: true, model: name, temperature: 0, max_tokens: 16, openai_max_tokens: 16,
@@ -70,7 +86,7 @@ const body = (name, think) => argv.tiny ? {
 } : {
   chat_completion_source: 'custom', custom_url: apiRoot, reverse_proxy: '', custom_include_headers: '',
   stream: true, model: name, temperature: 0, max_tokens: 1200, openai_max_tokens: 1200,
-  messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: USER }],
+  messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: argv.variant === '2' ? USER2 : USER }],
   custom_include_body: think ? '{"stream_options":{"include_usage":true},"reasoning_effort":"minimal"}' : '{"stream_options":{"include_usage":true}}',
   ...(think ? { reasoning_effort: 'minimal' } : {}),
 };
