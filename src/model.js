@@ -4,11 +4,12 @@ import { normalizeStickers } from './phone-format.js';
 import { DEFAULT_STICKERS } from './default-stickers.js';
 import { normalizeRegexRules } from './preset-regex.js';
 import { normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
+import { normalizeThinkingMode } from './thinking.js';
 import { captureReadingTheme, resolveTheme, resolveLegacyTheme, validateTheme, validReadingSize, BUILTIN_THEMES, THEME_ALIASES, RETIRED_THEME_IDS, TAVERN_THEME_IDS } from './themes.js';
 
 import { createId } from './id.js';
 
-export const VERSION = '1.4.25';
+export const VERSION = '1.4.26';
 export const normalizeMode = mode => ['prose', 'phone', 'html', 'mixed'].includes(mode) ? mode : 'prose';
 export const modeLabel = mode => ({ prose: '正文', phone: '小手机', html: 'HTML', mixed: '混合' }[mode] || '正文');
 export const SCHEMA = 1;
@@ -96,6 +97,8 @@ export function normalizeState(raw) {
   if (Object.hasOwn(s, 'useLastStoryCategories')) state.settings.useLastStoryCategories = s.useLastStoryCategories === true;
   if (Object.hasOwn(s, 'lastStoryCategoryIds')) state.settings.lastStoryCategoryIds = strings(s.lastStoryCategoryIds);
   if (Object.hasOwn(s, 'readMemoryExtensions')) state.settings.readMemoryExtensions = s.readMemoryExtensions === true;
+  // 缺省即「不压制」：不进 DEFAULT_SETTINGS，老存档的同步校验和不受影响。
+  if (Object.hasOwn(s, 'thinkingMode')) state.settings.thinkingMode = normalizeThinkingMode(s.thinkingMode);
   if (Object.hasOwn(s, 'duanpingEnabled')) state.settings.duanpingEnabled = s.duanpingEnabled === true;
   if (Object.hasOwn(s, 'duanpingPrefs')) state.settings.duanpingPrefs = normalizeDuanpingPrefs(s.duanpingPrefs);
   // Optional on legacy states: adding defaults would invalidate old sync snapshots.

@@ -792,5 +792,39 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   }
 }
 
+// ---------- AB. 1.4.26 番外思考压制：只动番外自己的请求，且不覆盖用户额外请求体 ----------
+{
+  const { applyThinking, normalizeThinkingMode, THINKING_HINT } = await import(src('thinking.js'));
+  const sys = () => [{ role: 'system', content: '写作指令' }, { role: 'user', content: '正文' }];
+  const off = {};
+  check('[思考] 关闭档一个字段都不动', applyThinking(off, 'off', sys()).changed === false && Object.keys(off).length === 0);
+  const low = { chat_completion_source: 'custom' };
+  const lowResult = applyThinking(low, 'low', sys());
+  check('[思考] 低思考同时写顶层与额外请求体', lowResult.changed && low.reasoning_effort === 'low' && JSON.parse(low.custom_include_body).reasoning_effort === 'low');
+  check('[思考] 低思考不改正文指令', lowResult.changed && !JSON.stringify(sys()).includes(THINKING_HINT));
+  const direct = { chat_completion_source: 'custom' };
+  const messages = sys();
+  applyThinking(direct, 'direct', messages);
+  applyThinking(direct, 'direct', messages);
+  check('[思考] 直接创作走最低档并只追加一次提示', direct.reasoning_effort === 'minimal' && (messages[0].content.match(/不要用接口原生思维链/g) || []).length === 1);
+  const keep = { custom_include_body: JSON.stringify({ user: 'abc', reasoning_effort: 'high' }) };
+  applyThinking(keep, 'low', sys());
+  const merged = JSON.parse(keep.custom_include_body);
+  check('[思考] 合并已有额外请求体：保留原键、覆盖同名', merged.user === 'abc' && merged.reasoning_effort === 'low');
+  const nested = { custom_include_body: 'extra:\n  nested: 1\n' };
+  const warn = applyThinking(nested, 'low', sys());
+  check('[思考] 解析不动的额外请求体绝不覆盖，并给出提示', nested.custom_include_body === 'extra:\n  nested: 1\n' && warn.note.includes('只写在顶层'));
+  const plain = { custom_include_body: 'reasoning_effort: high\nuser: abc\n' };
+  applyThinking(plain, 'low', sys());
+  const plainBack = JSON.parse(plain.custom_include_body);
+  check('[思考] 朴素两行 YAML 也能合并', plainBack.user === 'abc' && plainBack.reasoning_effort === 'low');
+  check('[思考] 脏值一律回落为不压制', ['low', 'direct'].includes(normalizeThinkingMode('low')) && normalizeThinkingMode('high') === 'off' && normalizeThinkingMode(undefined) === 'off' && normalizeThinkingMode(123) === 'off');
+  const { emptyState, normalizeState } = await import(src('model.js'));
+  const legacy = normalizeState({ ...emptyState(), settings: { apiMode: 'main' } });
+  check('[思考] 老存档没这个字段时不会被凭空加上', !Object.hasOwn(legacy.settings, 'thinkingMode'));
+  const round = normalizeState({ ...emptyState(), settings: { thinkingMode: 'bogus' } });
+  check('[思考] 带脏字段进来会被归一化后再存', round.settings.thinkingMode === 'off');
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

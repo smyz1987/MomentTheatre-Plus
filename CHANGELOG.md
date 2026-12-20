@@ -1,3 +1,15 @@
+# 1.4.26 · 2026-12-20
+
+- **番外新增「思考压制」开关**（用户装了 `puppyyoho/Puppy-ThinkLess` 后问要不要给番外做同类功能；结论是自己做薄版，理由见下）。**默认关，行为与旧版完全一致。**
+  - **先量清 Puppy 为什么吃不到番外**（读的是用户机器上的装机副本）：Puppy 真正改请求只有一处——监听 `CHAT_COMPLETION_SETTINGS_READY` 后 `prepare(data, …)` 就地改 payload（`Puppy-ThinkLess/index.js:565`）；它的 `window.fetch` 补丁是 observe-only（`previous.apply(this, arguments)` 原样转发），且 `hasForeground()` 会把并发后台请求跳过统计。而这个事件酒馆**只在主聊天那条路**上 emit（`scripts/openai.js:3146`，`sendOpenAIRequest()` 内）；番外走 `ChatCompletionService.presetToGeneratePayload()` → `sendRequest()` 直接 POST（`scripts/custom-request.js:118`，瞬息 `src/host.js:344`），**中间没人 emit 那个事件**。所以"接进来"只能靠我们自己伪造酒馆内部事件——升级即静默失效，还会把 Puppy 的面板抢去显示番外，故弃用。
+  - **顺手量到一个坑**：光设顶层 `reasoning_effort` 对 custom 源**多半无效**——酒馆服务端最终发往上游的请求体是白名单拼的（`src/endpoints/backends/chat-completions.js:2655` 起），`reasoning_effort` 只在模型命中 `OPENAI_REASONING_EFFORT_MODELS` 或 `koboldcpp/` 前缀时才被带上（同文件 2600–2606）；custom 源真正稳的通道是 `custom_include_body`（服务端对该源 `mergeObjectWithYaml`，同文件 2409）。
+  - `src/thinking.js`（新增）：`applyThinking(payload, mode, messages)` 同时写顶层与 `custom_include_body`；已有额外请求体**先解析再合并**（JSON 直接 parse，朴素两行 YAML 也能读），**解析成不了键值对象就绝不覆盖**，只写顶层并回一条提示（`host.onThinkingNote` → 界面报错气泡）。三档：`off` 不压制 / `low` 写 `low` / `direct` 写 `minimal` 并往 system 消息追加一条"别用接口原生思维链，把构思写进本次指令已有的分析·规划·自检栏目，写完立刻开始正文"（重复调用不重复追加）。
+  - 存档兼容照 `readMemoryExtensions` 的既有做法：`normalizeState` 只在 `Object.hasOwn` 时落字段，**不进 `DEFAULT_SETTINGS`**，老存档的同步校验和不变；脏值回落 `off`。设置页放在「生成参数」组里，并写明"参数能不能真降思考取决于中转"。
+  - 验收：`self-check.mjs` 新增 10 条（关闭档零改动、双通道写入、direct 只追加一次、JSON 合并保留原键并覆盖同名、嵌套 YAML 不覆盖且给提示、朴素 YAML 可合并、脏值归一、老存档不被凭空加字段），**288 通过 / 0 失败**（278→288）。
+  - **没做也不做**：Puppy 那套预设栏目/篇幅达标统计（瞬息本来就有字数计数、自动补足、段评），以及复刻它的模型识别与方案对比。
+  - 没动的：正文提示词、预设快照与补足轮逻辑、请求通道、阅读区。
+- 该功能的效果**必须用真请求验**（同一篇 12k 番外开关各一次，量首字时间与正文占比），代码合了不等于生效验过。
+
 # 1.4.25 · 2026-12-16
 
 - **结构级皮肤不再吞掉标题、头图不再压正文**（用户报「标题会被吞掉截掉，全屏吞得更厉害；装饰和文字重叠」，用晨计复现）。

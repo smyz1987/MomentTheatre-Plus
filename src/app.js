@@ -24,6 +24,7 @@ import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
 import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, forkStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
+import { THINKING_OPTIONS, normalizeThinkingMode } from './thinking.js';
 import { LibraryStore } from './storage.js';
 import { LibraryLocation } from './library-location.js';
 import { BUILTIN_THEMES, validateTheme, resolveTheme, captureReadingTheme, resolveChapterTheme, removeImportedTheme, themeChoices, isTavernThemeId, tavernThemeId, TAVERN_THEME_IDS, tavernReadingTheme } from './themes.js';
@@ -632,6 +633,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const duanpingPrefs = normalizeDuanpingPrefs(settings.duanpingPrefs);
     task = generation; launcher.classList.remove('complete'); launcher.classList.add('busy'); render();
     host.onMainConflict = () => { generation.conflict = true; controller.abort(); };
+    host.onThinkingNote = note => notify(note, true);
     try {
       // 一次操作（含自动补足与重试）固定沿用同一份预设快照，中途换预设不会让半篇番外两种风格。
       const operationPreset = host.presetForOperation(settings, previousStory?.snapshot?.characterIndex);
@@ -2150,7 +2152,9 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       el('section', { class: 'settings-group' }, el('h2', {}, '生成参数'),
         el('div', { class: 'parameter-pair' }, settingNumber('目标正文字数', 'words', 100, 20000, '中文逐字、英文按单词，代码和标签不计'), settingNumber('目标消息条数', 'targetMessages', 1, 1000)),
         el('div', { class: 'parameter-pair top-up-options' }, el('label', { class: 'top-up-toggle' }, el('input', { type: 'checkbox', checked: s.autoTopUp !== false, onChange: e => { update('autoTopUp', e.target.checked); refreshTopUpStepper(); } }), el('span', {}, '开启自动补足字数')), el('div', { class: 'top-up-setting' }, el('span', {}, '自动补足'), topUpStepper, el('span', {}, '次'))),
-        el('div', { class: 'parameter-pair reply-parameters' }, settingNumber('最大回复token', 'maxTokens', 128, 200000), el('label', { class: 'stream-setting' }, el('input', { type: 'checkbox', checked: s.stream, onChange: e => update('stream', e.target.checked) }), el('span', {}, '流式传输')))),
+        el('div', { class: 'parameter-pair reply-parameters' }, settingNumber('最大回复token', 'maxTokens', 128, 200000), el('label', { class: 'stream-setting' }, el('input', { type: 'checkbox', checked: s.stream, onChange: e => update('stream', e.target.checked) }), el('span', {}, '流式传输'))),
+        dropdownField('思考压制', singleChoice('思考压制', THINKING_OPTIONS, normalizeThinkingMode(s.thinkingMode), value => { update('thinkingMode', value); render(); })),
+        el('p', { class: 'muted' }, '只改番外自己发的请求；参数能不能真降思考取决于中转，正文与思维链的计费口径以接口回传为准。')),
       el('section', { class: 'settings-group' }, el('h2', {}, 'API'), dropdownField('生成连接', apiChoice), apiFields, apiActions, connectionStatus),
       stickerLibrary(),
       el('section', { class: 'settings-group' }, el('h2', {}, '备份'),

@@ -6,6 +6,7 @@ import { normalizeRegexRules } from './preset-regex.js';
 import { convertTavernCss, scopeTavernCss } from './tavern-look.js';
 import { readBaiBaiMemory } from './baibai-memory.js';
 import { readHoraeMemory } from './horae-memory.js';
+import { applyThinking } from './thinking.js';
 
 export function normalizeEndpoint(value) {
   let url;
@@ -352,6 +353,8 @@ export class TavernHost {
     try {
       if (settings.apiMode === 'main' && this.isMainBusy()) throw new Error('正文已开始生成，请等待正文结束后重试。');
       // 1.18.0 custom-request.js: payload.stream chooses transport; the second argument extracts response data.
+      const thinking = applyThinking(payload, settings.thinkingMode, messages);
+      if (thinking.note) this.onThinkingNote?.(thinking.note);
       const response = await Service.sendRequest(payload, true, requestSignal);
       requestSignal.throwIfAborted();
       let result = '';
