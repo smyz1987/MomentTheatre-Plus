@@ -9,7 +9,7 @@ import { captureReadingTheme, resolveTheme, resolveLegacyTheme, validateTheme, v
 
 import { createId } from './id.js';
 
-export const VERSION = '1.4.26';
+export const VERSION = '1.4.27';
 export const normalizeMode = mode => ['prose', 'phone', 'html', 'mixed'].includes(mode) ? mode : 'prose';
 export const modeLabel = mode => ({ prose: '正文', phone: '小手机', html: 'HTML', mixed: '混合' }[mode] || '正文');
 export const SCHEMA = 1;
@@ -99,6 +99,8 @@ export function normalizeState(raw) {
   if (Object.hasOwn(s, 'readMemoryExtensions')) state.settings.readMemoryExtensions = s.readMemoryExtensions === true;
   // 缺省即「不压制」：不进 DEFAULT_SETTINGS，老存档的同步校验和不受影响。
   if (Object.hasOwn(s, 'thinkingMode')) state.settings.thinkingMode = normalizeThinkingMode(s.thinkingMode);
+  // 取证默认只打一枪；勾了「打三枪」才存 3。
+  if (Object.hasOwn(s, 'identityRounds')) state.settings.identityRounds = Number(s.identityRounds) === 3 ? 3 : 1;
   if (Object.hasOwn(s, 'duanpingEnabled')) state.settings.duanpingEnabled = s.duanpingEnabled === true;
   if (Object.hasOwn(s, 'duanpingPrefs')) state.settings.duanpingPrefs = normalizeDuanpingPrefs(s.duanpingPrefs);
   // Optional on legacy states: adding defaults would invalidate old sync snapshots.

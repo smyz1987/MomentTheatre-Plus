@@ -13,6 +13,7 @@ import { filterScripts, newScriptDraft, saveScriptDraft, scriptModeLabel, script
 import { migrateStickerCatalogue } from './default-stickers.js';
 import { htmlFilterRules } from './html-filters.js';
 import { probeConnection } from './connection-test.js';
+import { createPeek, forensicsMessages, FORENSICS_MAX_TOKENS, analyzeForensics, verdictText } from './model-forensics.js';
 import { LibrarySync, sharedState, applyShared, equalSync } from './library-sync.js';
 import { AutoSync } from './auto-sync.js';
 import { readerToken } from './regex-card.js';
@@ -2077,8 +2078,34 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       } finally { testConnection.disabled=false; }
     }), { class:'outline' });
     const apiFields = el('div');
+    const identityStatus = el('small', { class: 'model-status', role: 'status' });
+    const identityReport = el('pre', { class: 'stream-output identity-report', hidden: true });
+    const identityMany = el('label', { class: 'check-row' }, el('input', { type: 'checkbox', checked: s.identityRounds === 3,
+      onChange: e => update('identityRounds', e.target.checked ? 3 : 1) }), '打三枪比方差（多花 2 次）');
+    const probeIdentity = button('验明正身', () => action(async () => {
+      if (task) throw new Error('请先完成当前生成。');
+      const rounds = s.identityRounds === 3 ? 3 : 1;
+      const peek = createPeek(); peek.install();
+      probeIdentity.disabled = true; identityReport.hidden = true;
+      const samples = [];
+      try {
+        for (let index = 0; index < rounds; index++) {
+          identityStatus.textContent = `取证第 ${index + 1}/${rounds} 枪…`;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 180000);
+          try {
+            const text = await host.generate({ messages: forensicsMessages(), settings: { ...s, maxTokens: FORENSICS_MAX_TOKENS, stream: true, thinkingMode: 'off' }, snapshot: null, signal: controller.signal });
+            samples.push(Object.assign({}, peek.requests.at(-1), { text }));
+          } catch (error) { samples.push(Object.assign({}, peek.requests.at(-1), { error: String(error?.message || error) })); } finally { clearTimeout(timer); }
+          if (index + 1 < rounds) await new Promise(resolve => setTimeout(resolve, 800));
+        }
+      } finally { peek.restore(); probeIdentity.disabled = false; }
+      const result = analyzeForensics(samples);
+      identityReport.textContent = verdictText(result); identityReport.hidden = false;
+      identityStatus.textContent = `取证 ${result.计数.成功}/${result.计数.总数} 枪有回执。`;
+    }), { class: 'outline' });
     const refreshApiFields = () => {
-      apiActions.replaceChildren(testConnection);
+      apiActions.replaceChildren(testConnection, probeIdentity, identityMany);
       if (s.apiMode !== 'independent') { apiFields.replaceChildren(el('p', { class: 'muted' }, '支持酒馆 Chat Completion 连接。正文生成时等待；可在独立 API 下同时生成。')); return; }
       const modelsArea = el('div');
       const refreshModels = () => {
@@ -2101,7 +2128,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       }, { class: 'outline' });
       const modelStatus = el('small', { class: 'model-status', 'aria-live': 'polite' });
       refreshModels();
-      apiActions.replaceChildren(fetchModels, testConnection);
+      apiActions.replaceChildren(fetchModels, testConnection, probeIdentity, identityMany);
       apiFields.replaceChildren(el('div', { class: 'form-grid' }, label('API 地址', el('input', { type: 'url', placeholder: 'https://example.com/v1', value: s.endpoint, onInput: e => { update('endpoint', e.target.value); s.model = ''; refreshModels(); scheduleSave(); } })), label('API 密钥', keyInput, '密钥保存在当前浏览器，不进入番外、主题或备份。'), modelsArea), modelStatus);
     };
     const apiChoice = singleChoice('生成连接', [{ value: 'main', label: '跟随主 API · 与正文轮流生成' }, { value: 'independent', label: '独立 API · 可与正文同时请求' }], s.apiMode, value => { update('apiMode', value); refreshApiFields(); });
@@ -2155,7 +2182,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         el('div', { class: 'parameter-pair reply-parameters' }, settingNumber('最大回复token', 'maxTokens', 128, 200000), el('label', { class: 'stream-setting' }, el('input', { type: 'checkbox', checked: s.stream, onChange: e => update('stream', e.target.checked) }), el('span', {}, '流式传输'))),
         dropdownField('思考压制', singleChoice('思考压制', THINKING_OPTIONS, normalizeThinkingMode(s.thinkingMode), value => { update('thinkingMode', value); render(); })),
         el('p', { class: 'muted' }, '只改番外自己发的请求；参数能不能真降思考取决于中转，正文与思维链的计费口径以接口回传为准。')),
-      el('section', { class: 'settings-group' }, el('h2', {}, 'API'), dropdownField('生成连接', apiChoice), apiFields, apiActions, connectionStatus),
+      el('section', { class: 'settings-group' }, el('h2', {}, 'API'), dropdownField('生成连接', apiChoice), apiFields, apiActions, connectionStatus, identityStatus, identityReport),
       stickerLibrary(),
       el('section', { class: 'settings-group' }, el('h2', {}, '备份'),
         el('div', { class: 'actions' }, button('分类导出', exportCategories), button('备份全部资料', () => action(async () => download(libraryBackup(state,store.health), `瞬息-备份-${new Date().toISOString().slice(0, 10)}.zip`, 'application/zip'))), button('恢复备份', () => restore.click(), { disabled: Boolean(task) })), restore,

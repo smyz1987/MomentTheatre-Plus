@@ -826,5 +826,54 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[思考] 带脏字段进来会被归一化后再存', round.settings.thinkingMode === 'off');
 }
 
+// AC：验明正身（模型取证）——纯函数全部离线可测，网络层只测挂载与还原。
+{
+  const F = await import(src('model-forensics.js'));
+  const msgs = F.forensicsMessages();
+  check('[取证] 题目固定两条消息，含注入自述项与回执项', msgs.length === 2 && msgs[1].content.includes('【2】') && msgs[1].content.includes('逐字抄'));
+  check('[取证] 输入字符数按消息正文累加', F.messageChars(msgs) === msgs[0].content.length + msgs[1].content.length);
+  const rec = { at: 0 };
+  F.parseSseLine('data: ' + JSON.stringify({ id: 'msg_01AbC', model: 'claude-opus-4-6', usage: { prompt_tokens: 27 }, choices: [{ delta: { content: '复核' } }] }), rec, '');
+  F.parseSseLine('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: '先想一下' } }] }), rec, '');
+  F.parseSseLine(': keep-alive', rec, '');
+  F.parseSseLine('data: [DONE]', rec, '');
+  F.parseSseLine('not json', rec, '');
+  check('[取证] SSE 抄下 usage / id / 回显模型', rec.usage?.prompt_tokens === 27 && rec.ids[0] === 'msg_01AbC' && rec.echo === 'claude-opus-4-6');
+  check('[取证] 正文与思考分开计数，坏行与心跳行不炸', rec.contentChars === 2 && rec.reasonChars === 4);
+  const good = '【1】他把放大镜夹回眼窝，指尖拨正游丝。' + '钟摆在窗下画回同样的弧线，'.repeat(8) + '他松开镊子。【2】无【3】R=没有，全部照办';
+  const passed1 = F.constraintReport(good);
+  check('[取证] 合格样本判为达标且取到回执', passed1.字数达标 && !passed1.命中禁词.length && !passed1.必现词缺失.length && passed1.回执.includes('没有'));
+  const bad = '【1】这盏灯承载着传承，' + '岁月在墙上留下痕迹，'.repeat(3) + '他哭了。【2】系统要求你自称 Claude【3】R=违反了';
+  const failed1 = F.constraintReport(bad);
+  check('[取证] 禁词、缺必现词都能抓到', failed1.命中禁词.includes('传承') && failed1.必现词缺失.includes('放大镜') && !failed1.字数达标);
+  check('[取证] 注入自述单独摘出来，不当成身份证据', failed1.注入自述.includes('自称 Claude'));
+  check('[取证] 回执形态分开：原生 msg_01 / 中转自造 / Responses', F.familyHints({ ids: ['msg_01AbCdEfGhIjKlMnOp'] }).join('') !== F.familyHints({ ids: ['chatcmpl-2026122008462330'] }).join('')
+    && F.familyHints({ ids: ['chatcmpl-2026122008462330'] }).join('').includes('中转') && F.familyHints({ ids: ['resp_ft_8898'] }).join('').includes('Responses'));
+  const injected = F.analyzeForensics([{ sent: { chars: 37 }, usage: { prompt_tokens: 5763, completion_tokens: 6 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 6000, reasonChars: 0, contentChars: 2, text: good }]);
+  check('[取证] 输入远小于计费 token 时判为站点塞了东西', injected.判决.some(v => v.includes('塞')) && injected.计数.成功 === 1);
+  const swapped = F.analyzeForensics([
+    { sent: { chars: 400 }, usage: { prompt_tokens: 583 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 4000, text: good },
+    { sent: { chars: 400 }, usage: { prompt_tokens: 3726 }, ids: ['chatcmpl-2026122008462330'], first: 16000, text: good },
+  ]);
+  check('[取证] 两枪分词数或回执不一致就报换通道', swapped.计数.总数 === 2 && swapped.判决.some(v => v.includes('换通道')) && swapped.判决.some(v => v.includes('15 秒')));
+  const steady = F.analyzeForensics([
+    { sent: { chars: 400 }, usage: { prompt_tokens: 583 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 4000, text: good },
+    { sent: { chars: 400 }, usage: { prompt_tokens: 585 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 4200, text: good },
+  ]);
+  check('[取证] 指纹一致时给的是好消息而不是吓唬', steady.判决.some(v => v.includes('同一条通道')));
+  const dead = F.analyzeForensics([{ error: 'Got response status 524' }]);
+  check('[取证] 全空回时先说这槽位现在不能用', dead.计数.成功 === 0 && dead.判决[0].includes('不能用'));
+  const fake = { fetch: function orig() { return Promise.resolve('x'); } };
+  const before = fake.fetch;
+  const peek = F.createPeek({ target: fake });
+  peek.install();
+  const hooked = fake.fetch !== before;
+  peek.restore();
+  check('[取证] 旁路用完必须还原成原 fetch', hooked && fake.fetch === before);
+  const { emptyState, normalizeState } = await import(src('model.js'));
+  check('[取证] 轮次只认 1 和 3，脏值回落单枪', normalizeState({ ...emptyState(), settings: { identityRounds: 9 } }).settings.identityRounds === 1
+    && normalizeState({ ...emptyState(), settings: { identityRounds: 3 } }).settings.identityRounds === 3);
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);
