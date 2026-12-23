@@ -9,7 +9,7 @@ import { captureReadingTheme, resolveTheme, resolveLegacyTheme, validateTheme, v
 
 import { createId } from './id.js';
 
-export const VERSION = '1.4.27';
+export const VERSION = '1.4.28';
 export const normalizeMode = mode => ['prose', 'phone', 'html', 'mixed'].includes(mode) ? mode : 'prose';
 export const modeLabel = mode => ({ prose: '正文', phone: '小手机', html: 'HTML', mixed: '混合' }[mode] || '正文');
 export const SCHEMA = 1;
@@ -56,15 +56,36 @@ export function singleChapterStory(story, chapterIndex, title) {
   copy.chapters = [{ ...clone(chapter), id: id() }];
   return copy;
 }
-export function forkStory(story, chapterCount, title) {
+export function forkStory(story, chapterCount, title, group) {
   const count = Number(chapterCount);
   if (!Number.isInteger(count) || count < 1 || count > story.chapters.length) throw new Error('分支章节不在本篇范围内。');
-  const fork = newStory({ title, prompt: story.prompt, mode: story.mode, themeId: story.themeId, snapshot: story.snapshot });
+  const name = String(title || '').trim();
+  if (!name || name.length > 120) throw new Error('请填写 1 到 120 字的分支标题。');
+  // 分出去的每一节都必须收过尾，否则分支起点本身就是一段没收的正文。
+  if (story.mode === 'html') throw new Error('HTML 作品暂不支持分支。');
+  if (story.chapters.slice(0, count).some(chapter => chapter.complete === false)) throw new Error('只能从已完成的章节创建分支。');
+  const groupId = story.branch?.group || group || id();
+  const fork = newStory({ title: name, prompt: story.prompt, mode: story.mode, themeId: story.themeId, snapshot: story.snapshot });
   fork.chapters = story.chapters.slice(0, count).map(chapter => ({ ...clone(chapter), id: id() }));
   fork.summaries = (story.summaries || []).filter(x => x.through <= count).map(x => clone(x));
   fork.categoryIds = [...story.categoryIds];
   fork.tags = [...story.tags];
+  fork.branch = { group: groupId, through: count };
+  fork.continuationDraft = '';
+  fork.continuationMode = story.chapters[count - 1]?.mode || story.mode;
+  if (!story.branch) story.branch = { group: groupId, through: 0 };
   return fork;
+}
+// 分支组只是导航用的亲缘关系：阅读和续写都绝不回溯到母篇。
+export const branchesOf = (stories, source) => !source?.branch ? [source]
+  : (stories || []).filter(item => item.branch?.group === source.branch.group)
+    .sort((a, b) => Number(Boolean(a.branch.through)) - Number(Boolean(b.branch.through)) || a.createdAt - b.createdAt);
+export function nextBranchTitle(stories, source) {
+  const base = String(source.title || '').replace(/ · 分支 \d+$/, '').slice(0, 100);
+  const taken = new Set((branchesOf(stories, source)).map(item => item.title));
+  let n = 1;
+  while (taken.has(`${base} · 分支 ${n}`)) n++;
+  return `${base} · 分支 ${n}`;
 }
 export function removeCategory(state, categoryId) {
   state.categories = state.categories.filter(c => c.id !== categoryId);
@@ -191,6 +212,9 @@ export function normalizeState(raw) {
     return { id: key, title: text(s.title, 120) || '未命名番外', prompt: text(s.prompt), mode: normalizeMode(s.mode),
       themeId: text(s.themeId, 100), snapshot: s.snapshot && typeof s.snapshot === 'object' ? clone(s.snapshot) : null,
       chapters, categoryIds: strings(s.categoryIds).filter(c => categoryIds.has(c)), tags: strings(s.tags, 100), saved: s.saved === true, syncConflict: s.syncConflict === true,
+      // 分支组只在结构对得上时才留：母篇 through 记 0，分出去的记第几节分出。
+      ...(s.branch && typeof s.branch === 'object' && /^[0-9a-f-]{8,64}$/i.test(String(s.branch.group || '')) && Number.isInteger(s.branch.through) && s.branch.through >= 0
+        ? { branch: { group: String(s.branch.group), through: s.branch.through } } : {}),
       continuationDraft: text(s.continuationDraft), continuationMode: s.mode === 'html' ? '' : (() => { const next = s.continuationMode || chapters.at(-1)?.mode || s.mode; return next === 'phone' || next === 'mixed' ? next : 'prose'; })(),
       summaries: list(s.summaries ?? [], 10000, '剧情总结').filter(x => Number.isInteger(x.through) && x.through > 0 && x.through <= chapters.length && x.through % 10 === 0).map(x => {
         assert(typeof x.content === 'string' && x.content.length <= 1000000, '剧情摘要格式或长度不受支持，原资料未覆盖。');

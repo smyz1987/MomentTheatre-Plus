@@ -169,7 +169,12 @@ export function buildMessages({ snapshot, prompt, mode, chapters = [], instructi
   } else messages.push({ role: 'user', content: mode === 'html' ? format : chapters.length
     ? `根据以上番外续写第 ${chapters.length + 1} 节，不重复上文。本节${target}。${continuation ? `本次要求：${continuation}` : '请自然接续。'}\n${format}`
     : `现在生成第一节，${target}。${continuation ? `本次要求：${continuation}` : ''}\n${format}` });
-  if (mode !== 'phone' && !chapters.some(ch => ['prose', 'mixed', 'any'].includes(ch.mode || 'prose'))) messages.at(-1).content += '\n必须根据故事内容拟定一个独立标题，语气随番外氛围变化：喜剧可跳脱，酸涩或严肃故事用克制的标题。不得把用户指令当标题。' + (mode === 'html' ? '标题放在完整 HTML 的 <title> 中。' : '首行输出 <shunxi-title> 与 </shunxi-title> 这一对标签，标签内填写你实际拟定的标题，不得填占位词。换行后开始正文，正文不重复标题；标题不计入目标字数。');
+  // 标题必须在这一枪里随正文一起回来：为补标题单独再打一枪是按次计费上的白烧，所以这里把要求写死，宁可不命名也不多花一次。
+  if (mode !== 'phone' && !chapters.some(ch => ['prose', 'mixed', 'any'].includes(ch.mode || 'prose'))) {
+    messages.at(-1).content += '\n本次回复必须同时包含作品标题和完整内容。根据故事情节与氛围拟定独立标题，不得照抄用户指令，不得填占位词；喜剧可跳脱，酸涩或严肃故事用克制的标题。'
+      + (mode === 'html' ? '必须在完整 HTML 的 <head> 内填写 <title> 标题。'
+        : '首行只写标题，必须用 <shunxi-title> 和 </shunxi-title> 包住实际标题。下一行开始写正文，正文不重复标题。标题不计入目标字数。');
+  }
   messages.at(-1).content += summaryInstruction(summaryPlan);
   const chars = messages.reduce((n, m) => n + m.content.length, 0);
   if (chars > maxInputChars) throw new Error(`本次输入约 ${chars} 字符，超过设置的 ${maxInputChars} 字符上限。`);

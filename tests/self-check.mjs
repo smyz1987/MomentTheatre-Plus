@@ -875,5 +875,55 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
     && normalizeState({ ...emptyState(), settings: { identityRounds: 3 } }).settings.identityRounds === 3);
 }
 
+// AD：1.4.28 借鉴上游 1.3.x —— 标题不再多打一枪、悬浮球按本机记、分支成组。
+{
+  const fs = await import('node:fs');
+  const appSource = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  const titleSource = fs.readFileSync(new URL('../src/story-title.js', import.meta.url), 'utf8');
+  check('[分支] 补标题的额外请求已从代码里彻底移除', !appSource.includes('generateTitle') && !titleSource.includes('generateTitle'));
+  const { buildMessages } = await import(src('prompt.js'));
+  const snapshot = { character: { name: '林舟' } };
+  const first = buildMessages({ snapshot, prompt: '写一段', mode: 'prose', chapters: [] });
+  const tail = String(first.at(-1).content || '');
+  check('[分支] 首节要求标题与正文同一枪回齐，且写死标签形态', tail.includes('必须同时包含作品标题和完整内容') && tail.includes('首行只写标题') && tail.includes('<shunxi-title>'));
+  const hadProse = buildMessages({ snapshot, prompt: '写一段', mode: 'prose', chapters: [{ mode: 'prose', content: '正文', sourceContent: '正文' }] });
+  check('[分支] 已有正文章节时不再重复索取标题', !String(hadProse.at(-1).content).includes('必须同时包含作品标题'));
+  const html = buildMessages({ snapshot, prompt: '写一段', mode: 'html', chapters: [] });
+  check('[分支] HTML 走 head 里的 title 而不是标签', String(html.at(-1).content).includes('<head>') && String(html.at(-1).content).includes('<title>'));
+
+  const P = await import(src('launcher-prefs.js'));
+  const bag = new Map();
+  const storage = { getItem: k => (bag.has(k) ? bag.get(k) : null), setItem: (k, v) => bag.set(k, String(v)) };
+  check('[悬浮球] 没记过或坏记录一律当作没有', P.readLauncherPrefs('u1', storage) === null && P.readLauncherPrefs('u1', { getItem: () => '{', setItem() {} }) === null);
+  P.saveLauncherPrefs('u1', storage, { launcherEnabled: false, launcher: { x: 12, y: 340 } });
+  const back = P.readLauncherPrefs('u1', storage);
+  check('[悬浮球] 开关与坐标一起存回来', back.enabled === false && back.position.x === 12 && back.position.y === 340);
+  P.saveLauncherPrefs('u2', storage, { launcherEnabled: true, launcher: { x: null, y: NaN } });
+  check('[悬浮球] 换账号不覆盖上一台/上一号的记录', P.readLauncherPrefs('u1', storage).position.y === 340 && P.readLauncherPrefs('u2', storage).position === null);
+  check('[悬浮球] 非有限坐标不写进记录', Object.hasOwn(JSON.parse(bag.get('shunxi:u2:launcher-v1')), 'x') === false);
+  const appAfter = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  check('[悬浮球] 恢复备份时本机坐标不被外来值顶掉', appAfter.includes('incoming.settings.launcher = state.settings.launcher'));
+
+  const M = await import(src('model.js'));
+  const story = { id: 'aaaa1111-2222-3333-4444-555566667777', title: '长夜', prompt: '设定', mode: 'prose', themeId: 't', snapshot: null,
+    chapters: [{ id: 'c1', content: '一', complete: true, mode: 'prose' }, { id: 'c2', content: '二', complete: true, mode: 'prose' }, { id: 'c3', content: '三', complete: false, mode: 'prose' }],
+    summaries: [], categoryIds: [], tags: [], saved: true };
+  let threw = '';
+  try { M.forkStory(story, 3, '长夜 · 分支 1'); } catch (error) { threw = error.message; }
+  check('[分支] 没收尾的章节不能当分支起点', threw.includes('已完成'));
+  const fork = M.forkStory(story, 2, M.nextBranchTitle([story], story));
+  check('[分支] 分出去的带着组号与切点，母篇被认作源', fork.branch.group === story.branch.group && fork.branch.through === 2 && story.branch.through === 0);
+  check('[分支] 分支名自动避开同组已有标题', M.nextBranchTitle([story, fork], story).endsWith('分支 2'));
+  check('[分支] 分支章节全部换号且截到切点', fork.chapters.length === 2 && !fork.chapters.some(c => c.id === 'c1'));
+  check('[分支] 同组排序把源排在最前，续写不回溯母篇', M.branchesOf([fork, story], fork).map(s => s.id)[0] === story.id && M.branchesOf([fork], { ...fork, branch: null }).length === 1);
+  const { emptyState, normalizeState } = M;
+  const kept = normalizeState({ ...emptyState(), stories: [{ ...story, branch: { group: 'aaaa1111-2222-3333-4444-555566667777', through: 2 }, chapters: story.chapters }] });
+  const junk = normalizeState({ ...emptyState(), stories: [{ ...story, branch: { group: 12345, through: -3 }, chapters: story.chapters }] });
+  check('[分支] 存档里的脏分支结构会被丢掉，合法结构留得住', Boolean(kept.stories[0].branch) && !Object.hasOwn(junk.stories[0], 'branch'));
+
+  const syncSource = fs.readFileSync(new URL('../src/library-sync.js', import.meta.url), 'utf8');
+  check('[同步] 冲突提示照上游口径把话说清', syncSource.includes('勿同时在两处编辑') && syncSource.includes('导出备份'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

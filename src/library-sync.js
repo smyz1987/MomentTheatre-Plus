@@ -151,7 +151,7 @@ export class LibrarySync {
         await this.store.save(this.getState(),{syncMeta:{base:merged.state,lastUpload:result.current,lastRemote:result.current},...publishedGuard});
       }
       if(!permitted())return {deferred:true};
-      this.setStatus('done',(automatic?'已自动同步':direction==='upload'?'已上传到服务器':'已下载并合并')+(merged.conflicts.length?' · 已保留 '+merged.conflicts.length+' 份冲突副本':'')+' · '+new Date().toLocaleTimeString('zh-CN'));
+      this.setStatus('done',(automatic?'已自动同步':direction==='upload'?'已上传到服务器':'已下载并合并')+(merged.conflicts.length?` · 资料或编辑设备已变化，已保留 ${merged.conflicts.length} 份冲突副本；请先导出备份，勿同时在两处编辑`:'')+' · '+new Date().toLocaleTimeString('zh-CN'));
       return {ok:true};
     }catch(error){
       if(automatic&&!permitted())return {deferred:true};

@@ -14,6 +14,7 @@ import { migrateStickerCatalogue } from './default-stickers.js';
 import { htmlFilterRules } from './html-filters.js';
 import { probeConnection } from './connection-test.js';
 import { createPeek, forensicsMessages, FORENSICS_MAX_TOKENS, analyzeForensics, verdictText } from './model-forensics.js';
+import { readLauncherPrefs, saveLauncherPrefs } from './launcher-prefs.js';
 import { LibrarySync, sharedState, applyShared, equalSync } from './library-sync.js';
 import { AutoSync } from './auto-sync.js';
 import { readerToken } from './regex-card.js';
@@ -21,10 +22,9 @@ import { syncCharacterBooks } from './character-sources.js';
 import { ReaderAssets } from './reader-assets.js';
 import { defaultRegexSelection, selectedRegexRules, transformProse } from './preset-regex.js';
 import { duanpingPromptFor, duanpingSplitAuxiliary, duanpingParsePayload, duanpingMergeRecords, duanpingKeepOwn, normalizeDuanpingPrefs, normalizeDuanpingStored } from './duanping.js';
-import { generateTitle } from './story-title.js';
 import { parsePhoneReport, serializePhone, safeStickerUrl, editablePhoneText, savePhoneEdit, phoneSourceBlock, captureStickerSnapshot } from './phone-format.js';
 import { PROSE_PREVIEW_TITLE, PROSE_PREVIEW_CONTENT } from './theme-preview.js';
-import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, forkStory, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
+import { VERSION, modeLabel, clone, id, newStory, singleChapterStory, forkStory, branchesOf, nextBranchTitle, appendChapter, invalidateSummaries, filterStories, normalizeState } from './model.js';
 import { THINKING_OPTIONS, normalizeThinkingMode } from './thinking.js';
 import { LibraryStore } from './storage.js';
 import { LibraryLocation } from './library-location.js';
@@ -313,7 +313,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     })();
     try { await backgroundSave; } finally { backgroundSave = null; }
   }
-  function setLauncherEnabled(value) { try { localStorage.setItem('shunxi-launcher-enabled', value === false ? '0' : '1'); } catch { } if (!ready) { launcher.hidden = value === false; nativePanel?.sync(!launcher.hidden, true); return; } state.settings.launcherEnabled = value; launcher.hidden = !value; nativePanel?.sync(value); scheduleSave(); }
+  function rememberLauncherPrefs() { saveLauncherPrefs(store?.scope, localStorage, { launcherEnabled: state?.settings.launcherEnabled, launcher: state?.settings.launcher }); }
+  function setLauncherEnabled(value) { try { localStorage.setItem('shunxi-launcher-enabled', value === false ? '0' : '1'); } catch { } if (!ready) { launcher.hidden = value === false; nativePanel?.sync(!launcher.hidden, true); return; } state.settings.launcherEnabled = value; launcher.hidden = !value; nativePanel?.sync(value); scheduleSave(); rememberLauncherPrefs(); }
   async function action(fn) {
     if (store?.health.writable === false) return;
     if (busyAction) { notify('上一项还在处理…'); return; }
@@ -575,10 +576,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
           button('复制', () => copyStory(story)), button('存为剧本', () => saveStoryAsScript(story), { disabled: Boolean(task) }),
           story.mode === 'html' ? null : button('从本节分支', () => action(async () => {
             const count = chapterIndex + 1;
-            const base = `${story.title}·分支`;
-            const taken = new Set(state.stories.map(s => s.title));
-            let forkTitle = base, n = 2;
-            while (taken.has(forkTitle)) forkTitle = `${base}${n++}`;
+            const forkTitle = nextBranchTitle(state.stories, story);
             const fork = forkStory(story, count, forkTitle);
             fork.saved = true;
             state.stories.unshift(fork);
@@ -703,10 +701,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         clearTimeout(noticeTimer); status.textContent = '';
         return;
       }
-      if (needsTitle && !result.title) {
-        onPhase('正在拟定标题…');
-        try { generation.story.title = await generateTitle({ host, settings, snapshot, prompt, content: result.content, signal: controller.signal }); await persist(); } catch (error) { if (controller.signal.aborted) throw error; report(error, '标题生成'); }
-      }
+      // 标题只认正文里带回来的那一对标签：没给就留「未命名番外」，绝不为补标题再打一枪（按次计费白烧）。
       if (controller.signal.aborted || disposed) throw new DOMException('已停止', 'AbortError');
       if (result.complete !== false) void finishedSound.play();
       unread = !dialog.open; launcher.querySelector('.unread').hidden = !unread;
@@ -1176,7 +1171,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
     const stories = filterStories(state, { category, tag, query });
     if (!stories.length) return [el('div', { class: 'empty-state' }, el('h2', {}, '这里还没有故事'), el('p', {}, '换个分类或标签看看，或生成新的番外。'))];
     return stories.map(story => el('article', { class: 'story-row' + (selections.stories.active ? ' selection-row' : '') }, selectionCheckbox('stories',story), button(story.title, () => { if (task) return notify('请先完成当前生成。'); storyId = story.id; chapterIndex = Math.max(0, story.chapters.length - 1); tab = 'generate'; continuationOpen = false; render(); }, { class: 'story-title', disabled: selections.stories.active }),
-      el('span', { class: 'story-meta' }, `${story.mode === 'html' ? '独立作品' : `${story.chapters.length} 节`} · ${new Set(story.chapters.map(ch => ch.mode || story.mode)).size > 1 ? '混合' : modeLabel(story.chapters[0]?.mode || story.mode)}`),
+      el('span', { class: 'story-meta' }, `${story.mode === 'html' ? '独立作品' : `${story.chapters.length} 节`} · ${new Set(story.chapters.map(ch => ch.mode || story.mode)).size > 1 ? '混合' : modeLabel(story.chapters[0]?.mode || story.mode)}`,
+        (() => { const family = branchesOf(stories, story); return family.length > 1 ? ` · ${story.branch.through ? `第 ${story.branch.through} 节分出` : '源'} · 同组 ${family.length} 篇` : ''; })()),
       el('span', { class: 'story-categories' }, story.categoryIds.map(key => state.categories.find(c => c.id === key)?.name).filter(Boolean).join(' / ') || '未分类'),
       el('span', { class: 'story-tags' }, story.tags.slice(0, 3).join(' · ')),
       button('续写', () => { if (task) return notify('请先完成当前生成。'); if (!story.chapters.length) return notify('这篇番外还没有章节。'); storyId = story.id; chapterIndex = story.chapters.length - 1; tab = 'generate'; continuationOpen = true; render(); }, { class: 'text-button', 'aria-label': `续写${story.title}`, disabled: selections.stories.active || Boolean(task) }),
@@ -2138,6 +2134,8 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
       const incoming = limitDraftStories(await restoreLibraryBackup(file)); incoming.themes = incoming.themes.map(validateTheme);
       // Restoring a different device's backup must never opt this device in.
       if(Object.hasOwn(state.settings,'autoSync'))incoming.settings.autoSync=state.settings.autoSync;else delete incoming.settings.autoSync;
+      // 悬浮球的开关与位置是本机的事：拿手机备份恢复到电脑，不该把小球搬去手机的坐标。
+      incoming.settings.launcher = state.settings.launcher; incoming.settings.launcherEnabled = state.settings.launcherEnabled;
       confirm('恢复备份', `将替换当前资料库为 ${incoming.stories.length} 篇番外、${incoming.scripts.length} 份剧本、${incoming.categories.length} 个分类。恢复前会自动下载当前备份。`, async () => {
         if (task) throw new Error('请先停止生成再恢复备份。');
         download(libraryBackup(state,store.health), `瞬息-恢复前备份-${Date.now()}.zip`, 'application/zip');
@@ -2208,7 +2206,7 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
   let drag = null, wasDragged = false;
   launcher.addEventListener('pointerdown', e => { if (!ready || e.button !== 0 || launcher.parentElement !== root) return; drag = { x: e.clientX, y: e.clientY, left: parseFloat(launcher.style.left), top: parseFloat(launcher.style.top) }; wasDragged = false; launcher.setPointerCapture(e.pointerId); });
   launcher.addEventListener('pointermove', e => { if (!drag || launcher.parentElement !== root) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) < 6 && !wasDragged) return; wasDragged = true; state.settings.launcher = { x: drag.left + dx, y: drag.top + dy }; placeLauncher(); });
-  launcher.addEventListener('pointerup', () => { if (wasDragged) scheduleSave(); drag = null; });
+  launcher.addEventListener('pointerup', () => { if (wasDragged) { scheduleSave(); rememberLauncherPrefs(); } drag = null; });
   launcher.addEventListener('pointercancel', () => { drag = null; });
   launcher.addEventListener('click', e => { if (wasDragged) { e.stopImmediatePropagation(); e.preventDefault(); wasDragged = false; } }, true);
   const launcherObserver = new MutationObserver(() => {
@@ -2340,6 +2338,10 @@ export async function mount(host, { preview = false, stylesheet = null } = {}) {
         }
         ready = true;
         root.dataset.theme = launcher.dataset.theme = state.settings.theme;
+        // 本机记过的开关与坐标优先：资料库里那份可能是别的设备写下的。
+        const localLauncher = readLauncherPrefs(store?.scope, localStorage);
+        if (localLauncher) { state.settings.launcherEnabled = localLauncher.enabled; if (localLauncher.position) state.settings.launcher = localLauncher.position; }
+        else rememberLauncherPrefs();
         launcher.hidden = state.settings.launcherEnabled === false;
         try { localStorage.setItem('shunxi-launcher-enabled', state.settings.launcherEnabled === false ? '0' : '1'); } catch { }
         nativePanel?.sync(!launcher.hidden);
