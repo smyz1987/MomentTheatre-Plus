@@ -1,6 +1,6 @@
 # 酒馆原生接口与兼容范围
 
-核对基线：SillyTavern 官方仓库 **1.18.0 tag**，2026-09-20 再次读取版本源码核对。使用 `SillyTavern.getContext()`，没有引入 Tavern Helper API。
+核对基线：SillyTavern 官方仓库 **1.18.0 tag**，2026-09-20 再次读取版本源码核对；**2026-12-20 追加 1.20.1 实机核对**——`getContext()` 成员（getPresetManager / ChatCompletionService / eventTypes / getChatCompletionModel / extensionSettings）、动态导入的 `script.js`·`world-info.js`·`utils.js` 路径、`Generate` 的 dryRun 参数位次全部未变；变化处：采样参数不再挂在 `chatCompletionSettings`（改走预设管理器），`GENERATION_STARTED` 的发射点从 `openai.js` 移到 `script.js`。使用 `SillyTavern.getContext()`，没有引入 Tavern Helper API。
 
 | 功能 | 原生接口 | 源码 |
 | --- | --- | --- |

@@ -958,5 +958,14 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[同步] 冲突提示照上游口径把话说清', syncSource.includes('勿同时在两处编辑') && syncSource.includes('导出备份'));
 }
 
+// AE：SillyTavern 1.20 适配——报错与注释不许再写死一个已经过期的上限。
+{
+  const fs = await import('node:fs');
+  const read = f => fs.readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
+  const all = ['host.js', 'extension-panel.js', 'wand-entry.js', 'prompt-injection.js', 'prompt-macros.js'].map(read).join('\n');
+  check('[1.20] 用户可见的报错不再声明版本上限', !/1\.15\.0～1\.18\.x/.test(all) && (read('host.js').match(/需要 SillyTavern 1\.15\.0 及以上/g) || []).length === 2);
+  check('[1.20] 兼容文档记录了 1.20.1 的实机核对与两处变化', fs.readFileSync(new URL('../docs/API-COMPATIBILITY.md', import.meta.url), 'utf8').includes('1.20.1 实机核对'));
+}
+
 console.log(`\n${passed} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

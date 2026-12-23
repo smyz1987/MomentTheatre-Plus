@@ -1,4 +1,4 @@
-// Native settings container verified against SillyTavern 1.18.0 public/index.html.
+// Native settings container verified against SillyTavern 1.18.0 public/index.html, re-checked on 1.20.1.
 export function mountExtensionPanel({ enabled, setEnabled, disabled = false }, container = document.getElementById('extensions_settings')) {
   if (!container) throw new Error('未找到酒馆扩展设置区域，请刷新页面后重试。');
   const panel = document.createElement('div');

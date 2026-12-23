@@ -25,7 +25,7 @@ function independentConnection(endpoint, key) {
   return { custom_url: url, secret_id: 'shunxi-use-explicit-header',
     custom_include_headers: JSON.stringify({ Authorization: key ? `Bearer ${key}` : '' }) };
 }
-// Chat Completion 预设字段与默认值取自 SillyTavern 1.18.0 openai.js。
+// Chat Completion 预设字段与默认值取自 SillyTavern 1.18.0 openai.js，并在 1.20.1 复核对齐（1.20 把采样参数挪出了 chatCompletionSettings，这里只作为显式覆盖用，取值仍走 preset 管理器）。
 // 保存的预设可能早于这些字段存在：请求时按默认值补齐，
 // 否则缺失的推理力度/思维链显示/采样会由主界面当前设置顶上，等于番外用了没选过的参数。
 const presetRequestDefaults = {
@@ -84,14 +84,14 @@ export class TavernHost {
     this.scope = `tavern:${scope}`;
     this.sessionKey = `shunxi-plus:${scope}:api-key`;
     const on = (name, callback) => { if (!name) return; c.eventSource.on(name, callback); this.disposers.push(() => c.eventSource.removeListener(name, callback)); };
-    // SillyTavern 1.15–1.18 emits GENERATION_STARTED during prompt-only dry runs too.
+    // 1.15–1.20 都在只拼提示词（dry run）时也发 GENERATION_STARTED；1.20 起发射点从 openai.js 移到 script.js 的 Generate，参数顺序未变。
     on(c.eventTypes.GENERATION_STARTED, (_type, _options, dryRun) => { if (!dryRun) this.mainBusy = true; });
     on(c.eventTypes.GENERATION_ENDED, () => { this.mainBusy = false; });
     on(c.eventTypes.GENERATION_STOPPED, () => { this.mainBusy = false; });
   }
   async initialize() {
     const core = await import(new URL('../../../../script.js', this.extensionUrl).href);
-    if (typeof core.isGenerating !== 'function') throw new Error('酒馆缺少 isGenerating 状态接口，请使用 SillyTavern 1.15.0～1.18.x。');
+    if (typeof core.isGenerating !== 'function') throw new Error('酒馆缺少 isGenerating 状态接口，需要 SillyTavern 1.15.0 及以上（已在 1.20.1 核对）。');
     this.isGenerating = core.isGenerating;
     this.worldInfo = await import(new URL('../../../world-info.js', this.extensionUrl).href);
     this.characterUtils = await import(new URL('../../../utils.js', this.extensionUrl).href);
@@ -322,7 +322,7 @@ export class TavernHost {
   }
   async generate({ messages, settings, snapshot, signal, onChunk }) {
     const c = this.getContext(), Service = c.ChatCompletionService;
-    if (!Service?.sendRequest || !Service?.presetToGeneratePayload) throw new Error('当前酒馆缺少 ChatCompletionService，请使用 SillyTavern 1.15.0～1.18.x。');
+    if (!Service?.sendRequest || !Service?.presetToGeneratePayload) throw new Error('当前酒馆缺少 ChatCompletionService 的 presetToGeneratePayload / sendRequest，需要 SillyTavern 1.15.0 及以上（已在 1.20.1 核对）。');
     // 记忆扩展（柏宝书/Horae）注入受「读取记忆扩展」开关控制：关掉就是纯玩番外，不带聊天状态。
     if (settings.readMemoryExtensions === true) {
       const memories = [readBaiBaiMemory(), readHoraeMemory()].filter(Boolean);

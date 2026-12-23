@@ -1,4 +1,4 @@
-// Native SillyTavern 1.15–1.18: extensions.js / templates/wandMenu.html,
+// Native SillyTavern 1.15–1.20: extensions.js / templates/wandMenu.html (#extensionsMenu 由 actions.js 在运行时接管),
 // with the same item classes as extensions/caption/index.js. See API-COMPATIBILITY.md.
 const mounted = new WeakMap();
 export function mountWandEntry({ open }, container = document.getElementById('extensionsMenu')) {

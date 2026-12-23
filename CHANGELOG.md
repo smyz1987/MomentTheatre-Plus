@@ -1,3 +1,13 @@
+# 1.4.30 · 2026-12-23
+
+- **SillyTavern 1.20.1 全量核对**（梨一的酒馆已升到 1.20.1，逐个入口对着装机源码核实）：`getContext()` 里我们用的 `getPresetManager` / `ChatCompletionService` / `eventSource` / `eventTypes` / `mainApi` / `name1` / `powerUserSettings` / `getWorldInfoNames` / `extensionSettings` / `isGenerating`，动态导入的 `script.js`·`utils.js`·`world-info.js`，服务端的 `/api/files/upload`·`/verify`·`/list` 和 `/user/files/*`——**全部还在，签名未变**。两处搬家要记下来：
+  - **`ChatCompletionService` 从 `openai.js` 挪到了 `custom-request.js`**（`st-context.js:116` 仍从原名字导出，`presetToGeneratePayload(preset, overridePreset, overridePayload)` 与 `sendRequest(data, extractData, signal)` 参数不变，所以我们这层无感）。
+  - **采样参数不再挂在 `chatCompletionSettings` 上**：`st-context.js:266` 还是把它指向 `oai_settings`，`getChatCompletionModel` 照旧按来源返回 `custom_model`，跟随主 API 模式取模型名没受影响。`GENERATION_STARTED` 的发射点从 `openai.js` 移到 `script.js` 的 `Generate`，`dryRun` 仍是第三个参数。
+- **用户可见的报错不再写死版本上限**：`src/host.js` 两处「请使用 SillyTavern 1.15.0～1.18.x」在 1.20 上会把人骗去降级酒馆，改成「需要 SillyTavern 1.15.0 及以上（已在 1.20.1 核对）」；`extension-panel.js` / `wand-entry.js` 的核对注释与 `docs/API-COMPATIBILITY.md` 的基线段同步记上 1.20.1 实机核对和上面两处变化。
+- **查了一类看不见的坑：预设缺字段时会被主界面当前设置顶上**。`presetToGeneratePayload` 第一步是 `structuredClone(oai_settings)`，预设里没有的键直接吃主界面值——这正是 `presetRequestDefaults` 存在的理由。拿本机 160 个预设实测缺失数：`custom_prompt_post_processing` 116、`tool_call_recurse_limit` 75、`media_inlining` 27、`verbosity` 28、`reasoning_effort` / `show_thoughts` 6、`function_calling` 4。**结论是本轮不补默认值**：主界面里除 `custom_prompt_post_processing = "strict"` 外都等于官方默认（联网搜索、工具调用均为关），而那个唯一非默认项是**连接级**字段（映射表第 4 位为 `true`，与 `custom_url` 同类），跟随主 API 时跟着正文走才对，独立模式我们本来就写死 `''`。已有的 12 项默认覆盖的恰是会真改动创作取样的采样/推理力度/思维链显示，再堆就是替酒馆把连接设置也接管了。
+- 验收：`self-check.mjs` 新增 2 条（报错文案不得再声明上限、兼容文档要有 1.20.1 的核对记录）→ **326 通过 / 0 失败**。生成链路本身在 1.20.1 上已由上一轮 payload 级实测跑通（`presetToGeneratePayload` → `sendRequest` 流式出文），界面按钮点下去那一枪仍要他在真酒馆确认一次。
+- 没动的：正文生成轮次与补足、段评、验明正身、阅读区与结构皮肤。
+
 # 1.4.29 · 2026-12-20
 
 - **自查 1.4.27 / 1.4.28 后修掉的四个真 bug**（每条都先写会红的断言，红了才改）：
