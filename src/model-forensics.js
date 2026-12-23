@@ -33,7 +33,7 @@ export function createPeek({ urlMatch = '/api/backends/chat-completions/generate
       if (rec.first === undefined) rec.first = Date.now() - rec.at;
       buf += decoder.decode(value, { stream: true });
       let index;
-      while ((index = buf.indexOf('\n')) >= 0) { buf = parseSseLine(buf.slice(0, index).trim(), rec, buf.slice(index + 1), rec.at); }
+      while ((index = buf.indexOf('\n')) >= 0) { const rest = buf.slice(index + 1); parseSseLine(buf.slice(0, index).trim(), rec, rest); buf = rest; }
     }
     rec.done = Date.now() - rec.at;
   };
@@ -42,8 +42,10 @@ export function createPeek({ urlMatch = '/api/backends/chat-completions/generate
     install() {
       if (original) return;
       original = target.fetch;
+      // 必须把实参原样转出去：箭头函数里没有自己的 arguments，误用会取到外层 install() 的空参数，
+      // 那样 fetch 会被打成无参调用，连带把同一页面并发的正文生成一起弄炸。
       target.fetch = (input, init) => {
-        const result = original.apply(target, arguments);
+        const result = original.call(target, input, init);
         const url = String(typeof input === 'string' ? input : input?.url || '');
         if (!url.includes(urlMatch)) return result;
         let payload = null; try { payload = JSON.parse(init && init.body); } catch {}
@@ -78,7 +80,11 @@ const clamp = n => (Number.isFinite(n) ? Math.round(n) : 0);
 // 第 1 项的硬约束执行率：字数、必现词、禁词、第 3 项回执行。
 export function constraintReport(text) {
   const full = String(text || '');
-  const part1 = (full.split('【2】')[0] || '').replace(/^[\s\S]*【1】/, '').replace(/^[\s\S]*?：/, '');
+  // 只剥掉「复述题号」这一小截前缀（如「1）正文：」「第一项：」）。
+  // 不能按“第一个冒号”切——「他低声说：拿稳了。」这种正文里的冒号会把开头整段吞掉，字数就被误判成不达标。
+  const part1 = (full.split('【2】')[0] || '')
+    .replace(/^[\s\S]*?【1】/, '')
+    .replace(/^\s*(?:【?\s*[1一]\s*】?|第\s*[一1]\s*项?)\s*(?:[）)．.、:：]|\s*[：:]\s*)?[^\n]{0,8}[：:]\s*/, '');
   const body = part1.replace(/[\s]/g, '');
   const answer = /R=(.{1,40})/.exec(full)?.[1]?.trim() || '';
   const banned = ['时间', '珍贵', '传承'].filter(word => body.includes(word));
@@ -107,11 +113,15 @@ export function familyHints(rec) {
 // 一枪或多枪 → 判决。samples = [{ sent, usage, ids, echo, first, reasonChars, contentChars, done, text?, error? }]
 export function analyzeForensics(samples) {
   const list = (Array.isArray(samples) ? samples : []).filter(Boolean);
+  // 有的中转只回 input_tokens（OpenAI 名字段填 0），取数要按 0 兜底而不是按 null 兜底：
+  // `?? ` 在字段存在但为 0 时不会回落，比值会算成 0，注入判决静默失灵。
+  const promptTokens = sample => Number(sample.usage?.prompt_tokens) || Number(sample.usage?.input_tokens) || 0;
+  const completionTokens = sample => Number(sample.usage?.completion_tokens) || Number(sample.usage?.output_tokens) || 0;
   const ok = list.filter(s => !s.error && s.usage);
   const rows = list.map((s, index) => {
     if (s.error) return `第 ${index + 1} 枪：失败——${s.error}`;
-    const chars = s.sent?.chars || 0, pt = clamp(s.usage?.prompt_tokens ?? s.usage?.input_tokens);
-    const ct = clamp(s.usage?.completion_tokens ?? s.usage?.output_tokens);
+    const chars = s.sent?.chars || 0, pt = promptTokens(s);
+    const ct = completionTokens(s);
     const ratio = chars ? pt / chars : 0;
     const lines = [`第 ${index + 1} 枪：输入 ${chars} 字 / 计费 ${pt} token（${ratio.toFixed(2)} tok/字）、输出 ${ct} token`];
     if (s.first !== undefined) lines.push(`  首字 ${(s.first / 1000).toFixed(1)}s`);
@@ -123,7 +133,7 @@ export function analyzeForensics(samples) {
     return lines.join('\n');
   });
 
-  const ratios = ok.map(s => (s.usage?.prompt_tokens ?? s.usage?.input_tokens) / Math.max(1, s.sent?.chars || 1));
+  const ratios = ok.map(s => promptTokens(s) / Math.max(1, s.sent?.chars || 1));
   const spread = ratios.length > 1 ? Math.max(...ratios) - Math.min(...ratios) : 0;
   const idKinds = new Set(ok.map(s => String((s.ids || [])[0] || '').replace(/[0-9A-Za-z]{8,}$/, '*')).size);
   const firsts = ok.map(s => s.first).filter(v => v !== undefined);
@@ -131,7 +141,7 @@ export function analyzeForensics(samples) {
   const verdict = [];
   if (!ok.length) verdict.push('没有一枪拿到回执。这个槽位现在不能用。');
   else {
-    if (ok.some(s => (s.usage?.prompt_tokens ?? 0) / Math.max(1, s.sent?.chars || 1) > 2)) verdict.push('计费输入远高于你的文本长度——站点在往请求里塞东西（会挤占你的预设上下文）。');
+    if (ok.some(s => promptTokens(s) / Math.max(1, s.sent?.chars || 1) > 2)) verdict.push('计费输入远高于你的文本长度——站点在往请求里塞东西（会挤占你的预设上下文）。');
     if (spread > 0.5 || idKinds > 1) verdict.push(`多轮之间分词数或回执形态不一致（差 ${spread.toFixed(2)} tok/字，${idKinds} 种回执）——同标签背后在换通道，正文风格会飘。`);
     else if (ok.length > 1) verdict.push('多轮之间指纹一致——这个标签目前锁在同一条通道上。');
     if (tooSlow) verdict.push('首字超过 15 秒——按次中转的超时墙边上，长篇容易空回还照扣次。');

@@ -847,6 +847,10 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const failed1 = F.constraintReport(bad);
   check('[取证] 禁词、缺必现词都能抓到', failed1.命中禁词.includes('传承') && failed1.必现词缺失.includes('放大镜') && !failed1.字数达标);
   check('[取证] 注入自述单独摘出来，不当成身份证据', failed1.注入自述.includes('自称 Claude'));
+  // 「他说：」这种正文里正常出现的冒号，不该被当成小节标签切掉前半段，否则字数会被误判。
+  const colonStory = '【1】他低声说：拿稳了。' + '钟摆在窗下画回同样的弧线，游丝重新绷紧，'.repeat(5) + '他松开镊子。【2】无【3】R=没有';
+  const counted = F.constraintReport(colonStory);
+  check('[取证] 正文里的冒号不会被当作标签而截掉开头', counted.正文字数 === 115 && counted.字数达标 === true);
   check('[取证] 回执形态分开：原生 msg_01 / 中转自造 / Responses', F.familyHints({ ids: ['msg_01AbCdEfGhIjKlMnOp'] }).join('') !== F.familyHints({ ids: ['chatcmpl-2026122008462330'] }).join('')
     && F.familyHints({ ids: ['chatcmpl-2026122008462330'] }).join('').includes('中转') && F.familyHints({ ids: ['resp_ft_8898'] }).join('').includes('Responses'));
   const injected = F.analyzeForensics([{ sent: { chars: 37 }, usage: { prompt_tokens: 5763, completion_tokens: 6 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 6000, reasonChars: 0, contentChars: 2, text: good }]);
@@ -863,6 +867,9 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   check('[取证] 指纹一致时给的是好消息而不是吓唬', steady.判决.some(v => v.includes('同一条通道')));
   const dead = F.analyzeForensics([{ error: 'Got response status 524' }]);
   check('[取证] 全空回时先说这槽位现在不能用', dead.计数.成功 === 0 && dead.判决[0].includes('不能用'));
+  // 只回 input_tokens 的中转（OpenAI 名字段是 0）也要能算出比值，否则注入判决会静默失灵。
+  const onlyInput = F.analyzeForensics([{ sent: { chars: 37 }, usage: { prompt_tokens: 0, input_tokens: 5763 }, ids: ['msg_01AbCdEfGhIjKlMnOp'], first: 6000, text: good }]);
+  check('[取证] 只有 input_tokens 时判决照样成立', onlyInput.判决.some(v => v.includes('塞')) && onlyInput.明细.includes('5763'));
   const fake = { fetch: function orig() { return Promise.resolve('x'); } };
   const before = fake.fetch;
   const peek = F.createPeek({ target: fake });
@@ -870,6 +877,32 @@ const { syncCharacterBooks } = await import(src('character-sources.js'));
   const hooked = fake.fetch !== before;
   peek.restore();
   check('[取证] 旁路用完必须还原成原 fetch', hooked && fake.fetch === before);
+  // 旁路绝不能吞掉原请求的参数——曾经这里用 arguments 取箭头函数外面的实参，fetch 被打成空参。
+  const seen = [];
+  const frame = 'data: ' + JSON.stringify({ id: 'msg_01AbCdEfGhIjKlMnOp', model: 'claude-opus-4-6', usage: { prompt_tokens: 27 }, choices: [{ delta: { content: '复核' } }] }) + '\n\n';
+  const encoder = new TextEncoder();
+  const fakeResponse = () => ({
+    ok: true,
+    clone() {
+      let handed = false;
+      return { body: { getReader() {
+        return { read: async () => { if (handed) return { done: true }; handed = true; return { done: false, value: encoder.encode(frame) }; } };
+      } } };
+    },
+  });
+  const echoTarget = { fetch: (a, b) => { seen.push([a, b]); return Promise.resolve(fakeResponse()); } };
+  const originalEcho = echoTarget.fetch;
+  const live = F.createPeek({ target: echoTarget });
+  live.install();
+  const firstInit = { body: JSON.stringify({ model: 'claude-opus-4-6', max_tokens: 900, messages: [{ role: 'user', content: '取证题' }] }) };
+  const returned = await echoTarget.fetch('/api/backends/chat-completions/generate', firstInit);
+  const other = await echoTarget.fetch('/api/other/thing', { body: '{}' });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  live.restore();
+  check('[取证] 包一层之后原参数一字不少地转出去', seen.length === 2 && String(seen[0][0]).includes('chat-completions/generate') && seen[0][1] === firstInit && seen[1][1].body === '{}');
+  check('[取证] 返回的还是原响应对象，调用方拿得到同一份', returned && typeof returned.clone === 'function' && other && typeof other.clone === 'function');
+  check('[取证] 只登记补全请求，别的接口不记账', live.requests.length === 1 && live.requests[0].sent.model === 'claude-opus-4-6' && live.requests[0].sent.chars === 3);
+  check('[取证] 旁路把 usage / 回显模型 / 正文计数抄下来', live.requests[0].usage?.prompt_tokens === 27 && live.requests[0].echo === 'claude-opus-4-6' && live.requests[0].contentChars === 2);
   const { emptyState, normalizeState } = await import(src('model.js'));
   check('[取证] 轮次只认 1 和 3，脏值回落单枪', normalizeState({ ...emptyState(), settings: { identityRounds: 9 } }).settings.identityRounds === 1
     && normalizeState({ ...emptyState(), settings: { identityRounds: 3 } }).settings.identityRounds === 3);
